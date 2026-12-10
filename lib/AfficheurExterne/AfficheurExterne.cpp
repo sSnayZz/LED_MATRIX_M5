@@ -9,54 +9,73 @@
 #include <FastLED.h>
 #include <string.h>
 
-/* ------------------------------------------------------------------------- */
-/*  Ressources RTOS du module (privées : jamais accessibles hors de ce fichier) */
-/* ------------------------------------------------------------------------- */
-
-static QueueHandle_t boiteAfficheur = NULL;  ///< Boîte aux lettres (file de 1) : ContenuAfficheur_t
-static QueueHandle_t boiteVoyant = NULL;     ///< Boîte aux lettres (file de 1) : EtatVoyant_t
-static QueueHandle_t boiteLuminosite = NULL; ///< Boîte aux lettres (file de 1) : uint8_t
-static TaskHandle_t handleTacheAfficheur = NULL;
+#define TAILLE_TEXTE_MAX 24 ///< Taille maximale d'un texte mémorisé ('\0' compris)
 
 /* ------------------------------------------------------------------------- */
-/*  Types internes à la tâche                                                */
+/*  Types internes (non exposés aux autres modules)                          */
 /* ------------------------------------------------------------------------- */
 
-/**
- * @brief Résumé de ce qui est visible sur l'afficheur à un instant donné.
- * @details Permet de ne renvoyer une trame aux LED que si l'image a réellement changé.
- */
+typedef enum
+{
+    AFFICHEUR_ETEINT = 0,
+    AFFICHEUR_TEXTE,
+    AFFICHEUR_TEMPS
+} ModeAfficheur_t;
+
 typedef struct
 {
-    bool allume;           ///< Phase de clignotement (texte visible ou non)
-    int16_t positionTexte; ///< Abscisse du texte (change lors d'un défilement)
-    uint16_t indexMire;    ///< LED active de la mire de test
-} CleAfficheur_t;
+    ModeAfficheur_t mode;
+    char texte[TAILLE_TEXTE_MAX];
+    uint32_t tempsCentiemes;
+    Couleur_t couleur;
+} ContenuAfficheur_t;
 
-/**
- * @brief État courant mémorisé par la tâche d'affichage.
- */
+typedef enum
+{
+    VOYANT_ETEINT = 0,
+    VOYANT_FIXE,
+    VOYANT_CLIGNOTANT
+} ModeVoyant_t;
+
 typedef struct
 {
-    ContenuAfficheur_t contenu; ///< Dernière consigne de l'afficheur
-    uint32_t debutContenuMs;    ///< Date de réception de la consigne (référence des animations)
-    CleAfficheur_t cleAffichee; ///< Image actuellement visible sur l'afficheur
-    EtatVoyant_t voyant;        ///< Dernière consigne du voyant
-    uint32_t debutVoyantMs;     ///< Date de réception de la consigne voyant
-    bool voyantAllume;          ///< Phase actuellement visible sur le voyant
-    uint8_t luminosite;         ///< Luminosité demandée
+    ModeVoyant_t mode;
+    Couleur_t couleur;
+    uint16_t periodeClignotementMs;
+} EtatVoyant_t;
+
+typedef struct
+{
+    ContenuAfficheur_t contenu;
+    uint32_t debutContenuMs;
+    int16_t positionTexteAffichee;
+    EtatVoyant_t voyant;
+    uint32_t debutVoyantMs;
+    bool voyantAllume;
+    uint8_t luminositeAfficheur;
+    uint8_t luminositeVoyant;
 } EtatAffichage_t;
 
 /* ------------------------------------------------------------------------- */
-/*  Fonctions utilitaires                                                    */
+/*  Ressources RTOS privées                                                  */
+/* ------------------------------------------------------------------------- */
+
+static QueueHandle_t boiteAfficheur = NULL;
+static QueueHandle_t boiteVoyant = NULL;
+static QueueHandle_t boiteLuminositeAfficheur = NULL;
+static QueueHandle_t boiteLuminositeVoyant = NULL;
+static TaskHandle_t handleTacheAfficheur = NULL;
+
+/* ------------------------------------------------------------------------- */
+/*  Fonctions utilitaires internes                                           */
 /* ------------------------------------------------------------------------- */
 
 /**
  * @brief Dépose une consigne dans une boîte aux lettres et réveille la tâche d'affichage.
  *
- * @param boite : File de longueur 1 cible
+ * @param boite : File FreeRTOS de longueur 1
  * @param consigne : Pointeur vers la consigne à copier
- * @return true si la consigne a été déposée, false si tâche non démarrée ou pointeur NULL
+ * @return true si déposée, false si tâche non démarrée ou pointeur NULL
  */
 static bool deposerConsigne(QueueHandle_t boite, const void *consigne)
 {
@@ -64,29 +83,17 @@ static bool deposerConsigne(QueueHandle_t boite, const void *consigne)
     {
         return false;
     }
-    xQueueOverwrite(boite, consigne); // Ne bloque jamais : écrase l'ancienne consigne
+    xQueueOverwrite(boite, consigne);
     xTaskNotifyGive(handleTacheAfficheur);
     return true;
 }
 
 /**
- * @brief Copie un texte de façon sûre dans une consigne (troncature + '\0' garanti).
+ * @brief Prépare la chaîne à dessiner sur l'afficheur 8x40 selon le mode courant.
  *
- * @param destination : Tampon de TAILLE_TEXTE_MAX octets
- * @param source : Texte source (non NULL)
- */
-static void copierTexte(char *destination, const char *source)
-{
-    strncpy(destination, source, TAILLE_TEXTE_MAX - 1);
-    destination[TAILLE_TEXTE_MAX - 1] = '\0';
-}
-
-/**
- * @brief Prépare le texte à afficher selon le mode (texte libre ou temps formaté).
- *
- * @param contenu : Consigne courante
+ * @param contenu : Consigne de l'afficheur
  * @param tampon : Tampon de travail de TAILLE_TEXTE_MAX octets
- * @return const char* : Texte à afficher (chaîne vide si rien à afficher)
+ * @return const char* : Chaîne à dessiner (vide si éteint)
  */
 static const char *preparerTexte(const ContenuAfficheur_t *contenu, char *tampon)
 {
@@ -106,151 +113,77 @@ static const char *preparerTexte(const ContenuAfficheur_t *contenu, char *tampon
 }
 
 /**
- * @brief Calcule ce qui doit être visible sur l'afficheur à l'instant courant.
+ * @brief Calcule l'abscisse horizontale du texte (centré, ou défilant si > 40 px).
  *
- * @param contenu : Consigne courante
+ * @param texte : Chaîne à afficher
  * @param ecouleMs : Temps écoulé depuis la réception de la consigne
- * @return CleAfficheur_t : Résumé de l'image à afficher
+ * @return int16_t : Position horizontale en colonnes
  */
-static CleAfficheur_t calculerCleAfficheur(const ContenuAfficheur_t *contenu, uint32_t ecouleMs)
+static int16_t calculerPositionTexte(const char *texte, uint32_t ecouleMs)
 {
-    CleAfficheur_t cle = {false, 0, 0};
-    char tampon[TAILLE_TEXTE_MAX];
-
-    switch (contenu->mode)
+    uint16_t largeurTexte = calculerLargeurTexte(texte);
+    if (largeurTexte <= AFFICHEUR_LARGEUR)
     {
-    case AFFICHEUR_MIRE:
-        cle.allume = true;
-        cle.indexMire = (uint16_t)((ecouleMs / PERIODE_MIRE_MS) % AFFICHEUR_NB_LED);
-        break;
-
-    case AFFICHEUR_TEXTE:
-    case AFFICHEUR_TEMPS:
-    {
-        cle.allume = calculerPhaseClignotement(ecouleMs, contenu->periodeClignotementMs);
-        uint16_t largeurTexte = calculerLargeurTexte(preparerTexte(contenu, tampon));
-        if (largeurTexte <= AFFICHEUR_LARGEUR)
-        {
-            cle.positionTexte = calculerPositionCentree(largeurTexte, AFFICHEUR_LARGEUR);
-        }
-        else
-        {
-            cle.positionTexte = calculerPositionDefilement(largeurTexte, AFFICHEUR_LARGEUR,
-                                                           ecouleMs / PERIODE_DEFILEMENT_MS);
-        }
-        break;
+        return calculerPositionCentree(largeurTexte, AFFICHEUR_LARGEUR);
     }
-
-    case AFFICHEUR_ETEINT:
-    default:
-        break;
-    }
-    return cle;
+    return calculerPositionDefilement(largeurTexte, AFFICHEUR_LARGEUR,
+                                      ecouleMs / PERIODE_DEFILEMENT_MS);
 }
 
 /**
- * @brief Compare deux résumés d'image de l'afficheur.
+ * @brief Indique si une animation périodique est active (défilement texte ou voyant clignotant).
  *
- * @param a : Premier résumé
- * @param b : Second résumé
- * @return true si les deux images sont identiques
- */
-static bool clesEgales(const CleAfficheur_t *a, const CleAfficheur_t *b)
-{
-    return (a->allume == b->allume) && (a->positionTexte == b->positionTexte) && (a->indexMire == b->indexMire);
-}
-
-/**
- * @brief Indique si l'afficheur ou le voyant nécessitent un rafraîchissement périodique.
- *
- * @param etat : État courant
- * @return true si une animation (clignotement, défilement, mire) est en cours
+ * @param etat : État courant de l'affichage
+ * @return true si la tâche doit se réveiller périodiquement
  */
 static bool animationEnCours(const EtatAffichage_t *etat)
 {
-    const ContenuAfficheur_t *c = &etat->contenu;
     char tampon[TAILLE_TEXTE_MAX];
 
     if (etat->voyant.mode == VOYANT_CLIGNOTANT)
     {
         return true;
     }
-    if (c->mode == AFFICHEUR_MIRE)
+    if (etat->contenu.mode == AFFICHEUR_TEXTE)
     {
-        return true;
-    }
-    if ((c->mode == AFFICHEUR_TEXTE) || (c->mode == AFFICHEUR_TEMPS))
-    {
-        return (c->periodeClignotementMs > 0) ||
-               (calculerLargeurTexte(preparerTexte(c, tampon)) > AFFICHEUR_LARGEUR);
+        return calculerLargeurTexte(preparerTexte(&etat->contenu, tampon)) > AFFICHEUR_LARGEUR;
     }
     return false;
 }
 
-/* ------------------------------------------------------------------------- */
-/*  Rendu                                                                    */
-/* ------------------------------------------------------------------------- */
-
 /**
- * @brief Dessine l'image de l'afficheur dans le tampon de pixels.
+ * @brief Envoie un tampon FastLED à son contrôleur avec limitation optionnelle de puissance.
+ * @details Utilise showLeds() sur le contrôleur dédié pour ne pas perturber d'autres LED
+ *          gérées par FastLED ailleurs dans le projet (ex. barre de LED interne du M5Stack).
  *
- * @param image : Image de l'afficheur
- * @param contenu : Consigne courante
- * @param cle : Résumé de l'image à produire
- */
-static void dessinerAfficheur(ImageMatrice_t *image, const ContenuAfficheur_t *contenu, const CleAfficheur_t *cle)
-{
-    char tampon[TAILLE_TEXTE_MAX];
-
-    effacerImage(image);
-    if (!cle->allume)
-    {
-        return;
-    }
-    if (contenu->mode == AFFICHEUR_MIRE)
-    {
-        // Indices physiques (pas de conversion x,y) : on visualise l'ordre réel de la chaîne
-        image->pixels[cle->indexMire] = COULEUR_VERT;
-        image->pixels[0] = COULEUR_ROUGE;
-        return;
-    }
-    dessinerTexte(image, preparerTexte(contenu, tampon), cle->positionTexte, TEXTE_LIGNE_HAUT, contenu->couleur);
-}
-
-/**
- * @brief Copie un tampon de pixels vers le tampon FastLED et l'envoie aux LED.
- * @details Utilise showLeds() du contrôleur (et non FastLED.show()) afin de ne rafraîchir
- *          que la matrice concernée, sans toucher aux autres LED gérées par FastLED
- *          (ex. barre de LED interne du M5Stack pilotée par une autre tâche).
- *
- * @param controleur : Contrôleur FastLED de la matrice
- * @param pixels : Tampon source
- * @param leds : Tampon FastLED
+ * @param controleur : Contrôleur FastLED cible
+ * @param leds : Tampon de LED
  * @param nbLed : Nombre de LED
- * @param luminosite : Luminosité demandée
- * @param courantMaxMa : Budget de courant de la matrice
+ * @param luminosite : Luminosité demandée (0..255)
+ * @param courantMaxMa : Limite de courant en mA (0 = aucune limite logicielle)
  */
-static void envoyerAuxLed(CLEDController *controleur, const Couleur_t *pixels, CRGB *leds, uint16_t nbLed,
-                          uint8_t luminosite, uint32_t courantMaxMa)
+static void envoyerTrameLed(CLEDController *controleur, CRGB *leds, uint16_t nbLed,
+                            uint8_t luminosite, uint32_t courantMaxMa)
 {
-    for (uint16_t i = 0; i < nbLed; i++)
+    uint8_t luminositeAppliquee = luminosite;
+    if (courantMaxMa > 0)
     {
-        leds[i] = CRGB(pixels[i].rouge, pixels[i].vert, pixels[i].bleu);
+        luminositeAppliquee = calculate_max_brightness_for_power_mW(
+            leds, nbLed, luminosite, (uint32_t)TENSION_ALIMENTATION_V * courantMaxMa);
     }
-    uint8_t luminositeLimitee = calculate_max_brightness_for_power_mW(
-        leds, nbLed, luminosite, (uint32_t)TENSION_ALIMENTATION_V * courantMaxMa);
-    controleur->showLeds(luminositeLimitee);
+    controleur->showLeds(luminositeAppliquee);
 }
 
 /**
- * @brief Lit les boîtes aux lettres et met à jour l'état courant.
+ * @brief Lit toutes les boîtes aux lettres et met à jour l'état courant.
  *
  * @param etat : État courant à mettre à jour
  * @param maintenantMs : Date courante en ms
- * @param afficheurModifie : [sortie] true si une nouvelle consigne afficheur a été reçue
- * @param voyantModifie : [sortie] true si une nouvelle consigne voyant a été reçue
+ * @param afficheurModifie : [sortie] mis à true si l'afficheur 8x40 doit être rafraîchi
+ * @param voyantModifie : [sortie] mis à true si le voyant 8x8 doit être rafraîchi
  */
-static void lireConsignes(EtatAffichage_t *etat, uint32_t maintenantMs, bool *afficheurModifie, bool *voyantModifie)
+static void lireConsignes(EtatAffichage_t *etat, uint32_t maintenantMs,
+                          bool *afficheurModifie, bool *voyantModifie)
 {
     uint8_t luminosite;
 
@@ -264,24 +197,66 @@ static void lireConsignes(EtatAffichage_t *etat, uint32_t maintenantMs, bool *af
         etat->debutVoyantMs = maintenantMs;
         *voyantModifie = true;
     }
-    if (xQueueReceive(boiteLuminosite, &luminosite, 0) == pdTRUE)
+    if (xQueueReceive(boiteLuminositeAfficheur, &luminosite, 0) == pdTRUE)
     {
-        etat->luminosite = luminosite;
+        etat->luminositeAfficheur = luminosite;
         *afficheurModifie = true;
+    }
+    if (xQueueReceive(boiteLuminositeVoyant, &luminosite, 0) == pdTRUE)
+    {
+        etat->luminositeVoyant = luminosite;
         *voyantModifie = true;
     }
 }
 
+/**
+ * @brief Met à jour la matrice d'affichage 8x40 (texte ou temps).
+ *
+ * @param image : Image logique de l'afficheur
+ * @param leds : Tampon FastLED de l'afficheur
+ * @param controleur : Contrôleur FastLED de l'afficheur
+ * @param contenu : Consigne courante
+ * @param texte : Chaîne préparée
+ * @param positionTexte : Abscisse du texte
+ * @param luminosite : Luminosité (0..255)
+ */
+static void rafraichirAfficheur(ImageMatrice_t *image, CRGB *leds, CLEDController *controleur,
+                                const ContenuAfficheur_t *contenu, const char *texte,
+                                int16_t positionTexte, uint8_t luminosite)
+{
+    effacerImage(image);
+    if (contenu->mode != AFFICHEUR_ETEINT)
+    {
+        dessinerTexte(image, texte, positionTexte, TEXTE_LIGNE_HAUT, contenu->couleur);
+    }
+    for (uint16_t i = 0; i < AFFICHEUR_NB_LED; i++)
+    {
+        leds[i] = CRGB(image->pixels[i].rouge, image->pixels[i].vert, image->pixels[i].bleu);
+    }
+    envoyerTrameLed(controleur, leds, AFFICHEUR_NB_LED, luminosite, COURANT_MAX_AFFICHEUR_MA);
+}
+
+/**
+ * @brief Met à jour le voyant 8x8 avec une couleur unie (ou éteint).
+ *
+ * @param leds : Tampon FastLED du voyant
+ * @param controleur : Contrôleur FastLED du voyant
+ * @param couleur : Couleur à appliquer
+ * @param luminosite : Luminosité (0..255)
+ */
+static void rafraichirVoyant(CRGB *leds, CLEDController *controleur,
+                             Couleur_t couleur, uint8_t luminosite)
+{
+    fill_solid(leds, VOYANT_NB_LED, CRGB(couleur.rouge, couleur.vert, couleur.bleu));
+    envoyerTrameLed(controleur, leds, VOYANT_NB_LED, luminosite, COURANT_MAX_VOYANT_MA);
+}
+
 /* ------------------------------------------------------------------------- */
-/*  Tâche                                                                    */
+/*  Tâche FreeRTOS                                                           */
 /* ------------------------------------------------------------------------- */
 
 /**
- * @brief Tâche FreeRTOS d'affichage externe.
- * @details Dort jusqu'à réception d'une notification (nouvelle consigne) ou, si une
- *          animation est en cours, se réveille périodiquement. Une trame n'est envoyée
- *          à une matrice que si son image a changé, et au plus toutes les
- *          PERIODE_RAFRAICHISSEMENT_MIN_MS.
+ * @brief Tâche FreeRTOS pilotant l'afficheur 8x40 et le voyant 8x8.
  *
  * @param pvParameters : Non utilisé
  */
@@ -289,72 +264,69 @@ static void tacheAfficheurExterne(void *pvParameters)
 {
     (void)pvParameters;
 
-    // Tampons possédés exclusivement par cette tâche
     static const ConfigMatrice_t CONFIG_AFFICHEUR = {
         AFFICHEUR_LARGEUR, AFFICHEUR_HAUTEUR, AFFICHEUR_CABLAGE_PAR_COLONNE,
         AFFICHEUR_SERPENTIN, AFFICHEUR_ORIGINE_DROITE, AFFICHEUR_ORIGINE_BAS};
-    static const ConfigMatrice_t CONFIG_VOYANT = {
-        VOYANT_LARGEUR, VOYANT_HAUTEUR, VOYANT_CABLAGE_PAR_COLONNE,
-        VOYANT_SERPENTIN, VOYANT_ORIGINE_DROITE, VOYANT_ORIGINE_BAS};
     static Couleur_t pixelsAfficheur[AFFICHEUR_NB_LED];
-    static Couleur_t pixelsVoyant[VOYANT_NB_LED];
     static CRGB ledsAfficheur[AFFICHEUR_NB_LED];
     static CRGB ledsVoyant[VOYANT_NB_LED];
 
     ImageMatrice_t imageAfficheur = {&CONFIG_AFFICHEUR, pixelsAfficheur, AFFICHEUR_NB_LED};
-    ImageMatrice_t imageVoyant = {&CONFIG_VOYANT, pixelsVoyant, VOYANT_NB_LED};
 
     CLEDController *controleurAfficheur =
         &FastLED.addLeds<WS2812B, BROCHE_AFFICHEUR, GRB>(ledsAfficheur, AFFICHEUR_NB_LED);
     CLEDController *controleurVoyant =
         &FastLED.addLeds<WS2812B, BROCHE_VOYANT, GRB>(ledsVoyant, VOYANT_NB_LED);
 
+    uint8_t luminositeInitiale = convertirPourcentageLuminosite(LUMINOSITE_PAR_DEFAUT_PCT);
     EtatAffichage_t etat;
     memset(&etat, 0, sizeof(etat));
     etat.contenu.mode = AFFICHEUR_ETEINT;
     etat.voyant.mode = VOYANT_ETEINT;
-    etat.luminosite = LUMINOSITE_PAR_DEFAUT;
+    etat.luminositeAfficheur = luminositeInitiale;
+    etat.luminositeVoyant = luminositeInitiale;
 
-    // Premier passage : on force l'extinction des deux matrices
     bool afficheurModifie = true;
     bool voyantModifie = true;
     TickType_t attente = 0;
 
     for (;;)
     {
-        // Attente d'une nouvelle consigne (ou du prochain pas d'animation)
         ulTaskNotifyTake(pdTRUE, attente);
 
         uint32_t maintenantMs = millis();
         lireConsignes(&etat, maintenantMs, &afficheurModifie, &voyantModifie);
 
-        // --- Afficheur 8x40 ---
-        CleAfficheur_t cle = calculerCleAfficheur(&etat.contenu, maintenantMs - etat.debutContenuMs);
-        if (afficheurModifie || !clesEgales(&cle, &etat.cleAffichee))
+        // --- Matrice 8x40 : affichage (chrono, textes) ---
+        char tampon[TAILLE_TEXTE_MAX];
+        const char *texte = preparerTexte(&etat.contenu, tampon);
+        int16_t positionTexte = (etat.contenu.mode == AFFICHEUR_ETEINT)
+                                    ? 0
+                                    : calculerPositionTexte(texte, maintenantMs - etat.debutContenuMs);
+
+        if (afficheurModifie || (positionTexte != etat.positionTexteAffichee))
         {
-            dessinerAfficheur(&imageAfficheur, &etat.contenu, &cle);
-            envoyerAuxLed(controleurAfficheur, pixelsAfficheur, ledsAfficheur, AFFICHEUR_NB_LED,
-                          etat.luminosite, COURANT_MAX_AFFICHEUR_MA);
-            etat.cleAffichee = cle;
+            rafraichirAfficheur(&imageAfficheur, ledsAfficheur, controleurAfficheur,
+                                &etat.contenu, texte, positionTexte, etat.luminositeAfficheur);
+            etat.positionTexteAffichee = positionTexte;
         }
 
-        // --- Voyant 8x8 ---
+        // --- Matrice 8x8 : voyant ---
         bool voyantAllume = (etat.voyant.mode == VOYANT_FIXE) ||
                             ((etat.voyant.mode == VOYANT_CLIGNOTANT) &&
                              calculerPhaseClignotement(maintenantMs - etat.debutVoyantMs,
                                                        etat.voyant.periodeClignotementMs));
         if (voyantModifie || (voyantAllume != etat.voyantAllume))
         {
-            remplirImage(&imageVoyant, voyantAllume ? etat.voyant.couleur : COULEUR_NOIR);
-            envoyerAuxLed(controleurVoyant, pixelsVoyant, ledsVoyant, VOYANT_NB_LED,
-                          etat.luminosite, COURANT_MAX_VOYANT_MA);
+            rafraichirVoyant(ledsVoyant, controleurVoyant,
+                             voyantAllume ? etat.voyant.couleur : COULEUR_NOIR,
+                             etat.luminositeVoyant);
             etat.voyantAllume = voyantAllume;
         }
 
         afficheurModifie = false;
         voyantModifie = false;
 
-        // Limitation du débit de trames ; les notifications reçues entre-temps sont mémorisées
         vTaskDelay(pdMS_TO_TICKS(PERIODE_RAFRAICHISSEMENT_MIN_MS));
         attente = animationEnCours(&etat) ? 0 : portMAX_DELAY;
     }
@@ -368,15 +340,17 @@ bool demarrerAfficheurExterne(void)
 {
     if (handleTacheAfficheur != NULL)
     {
-        return true; // Déjà démarrée
+        return true;
     }
 
     boiteAfficheur = xQueueCreate(1, sizeof(ContenuAfficheur_t));
     boiteVoyant = xQueueCreate(1, sizeof(EtatVoyant_t));
-    boiteLuminosite = xQueueCreate(1, sizeof(uint8_t));
+    boiteLuminositeAfficheur = xQueueCreate(1, sizeof(uint8_t));
+    boiteLuminositeVoyant = xQueueCreate(1, sizeof(uint8_t));
 
     BaseType_t resultat = pdFAIL;
-    if ((boiteAfficheur != NULL) && (boiteVoyant != NULL) && (boiteLuminosite != NULL))
+    if ((boiteAfficheur != NULL) && (boiteVoyant != NULL) &&
+        (boiteLuminositeAfficheur != NULL) && (boiteLuminositeVoyant != NULL))
     {
         resultat = xTaskCreatePinnedToCore(tacheAfficheurExterne, TACHE_AFFICHEUR_NOM, TACHE_AFFICHEUR_PILE,
                                            NULL, TACHE_AFFICHEUR_PRIORITE, &handleTacheAfficheur,
@@ -385,27 +359,18 @@ bool demarrerAfficheurExterne(void)
 
     if (resultat != pdPASS)
     {
-        // Libération des ressources partiellement allouées
         if (boiteAfficheur != NULL) vQueueDelete(boiteAfficheur);
         if (boiteVoyant != NULL) vQueueDelete(boiteVoyant);
-        if (boiteLuminosite != NULL) vQueueDelete(boiteLuminosite);
+        if (boiteLuminositeAfficheur != NULL) vQueueDelete(boiteLuminositeAfficheur);
+        if (boiteLuminositeVoyant != NULL) vQueueDelete(boiteLuminositeVoyant);
         boiteAfficheur = NULL;
         boiteVoyant = NULL;
-        boiteLuminosite = NULL;
+        boiteLuminositeAfficheur = NULL;
+        boiteLuminositeVoyant = NULL;
         handleTacheAfficheur = NULL;
         return false;
     }
     return true;
-}
-
-bool afficheurExterneEstDemarre(void)
-{
-    return handleTacheAfficheur != NULL;
-}
-
-bool envoyerContenuAfficheur(const ContenuAfficheur_t *contenu)
-{
-    return deposerConsigne(boiteAfficheur, contenu);
 }
 
 bool afficherTempsExterne(uint32_t centiemes, Couleur_t couleur)
@@ -414,10 +379,10 @@ bool afficherTempsExterne(uint32_t centiemes, Couleur_t couleur)
     contenu.mode = AFFICHEUR_TEMPS;
     contenu.tempsCentiemes = centiemes;
     contenu.couleur = couleur;
-    return envoyerContenuAfficheur(&contenu);
+    return deposerConsigne(boiteAfficheur, &contenu);
 }
 
-bool afficherTexteClignotantExterne(const char *texte, Couleur_t couleur, uint16_t periodeMs)
+bool afficherTexteExterne(const char *texte, Couleur_t couleur)
 {
     if (texte == NULL)
     {
@@ -425,55 +390,52 @@ bool afficherTexteClignotantExterne(const char *texte, Couleur_t couleur, uint16
     }
     ContenuAfficheur_t contenu = {};
     contenu.mode = AFFICHEUR_TEXTE;
-    copierTexte(contenu.texte, texte);
+    strncpy(contenu.texte, texte, TAILLE_TEXTE_MAX - 1);
+    contenu.texte[TAILLE_TEXTE_MAX - 1] = '\0';
     contenu.couleur = couleur;
-    contenu.periodeClignotementMs = periodeMs;
-    return envoyerContenuAfficheur(&contenu);
-}
-
-bool afficherTexteExterne(const char *texte, Couleur_t couleur)
-{
-    return afficherTexteClignotantExterne(texte, couleur, 0);
+    return deposerConsigne(boiteAfficheur, &contenu);
 }
 
 bool eteindreAfficheurExterne(void)
 {
     ContenuAfficheur_t contenu = {};
     contenu.mode = AFFICHEUR_ETEINT;
-    return envoyerContenuAfficheur(&contenu);
-}
-
-bool afficherMireExterne(void)
-{
-    ContenuAfficheur_t contenu = {};
-    contenu.mode = AFFICHEUR_MIRE;
-    return envoyerContenuAfficheur(&contenu);
-}
-
-bool envoyerEtatVoyant(const EtatVoyant_t *etat)
-{
-    return deposerConsigne(boiteVoyant, etat);
+    return deposerConsigne(boiteAfficheur, &contenu);
 }
 
 bool allumerVoyantExterne(Couleur_t couleur)
 {
     EtatVoyant_t etat = {VOYANT_FIXE, couleur, 0};
-    return envoyerEtatVoyant(&etat);
+    return deposerConsigne(boiteVoyant, &etat);
 }
 
 bool faireClignoterVoyantExterne(Couleur_t couleur, uint16_t periodeMs)
 {
     EtatVoyant_t etat = {VOYANT_CLIGNOTANT, couleur, periodeMs};
-    return envoyerEtatVoyant(&etat);
+    return deposerConsigne(boiteVoyant, &etat);
 }
 
 bool eteindreVoyantExterne(void)
 {
     EtatVoyant_t etat = {VOYANT_ETEINT, COULEUR_NOIR, 0};
-    return envoyerEtatVoyant(&etat);
+    return deposerConsigne(boiteVoyant, &etat);
 }
 
-bool reglerLuminositeExterne(uint8_t luminosite)
+bool reglerLuminositeAfficheur(uint8_t pourcentage)
 {
-    return deposerConsigne(boiteLuminosite, &luminosite);
+    uint8_t valeur = convertirPourcentageLuminosite(pourcentage);
+    return deposerConsigne(boiteLuminositeAfficheur, &valeur);
+}
+
+bool reglerLuminositeVoyant(uint8_t pourcentage)
+{
+    uint8_t valeur = convertirPourcentageLuminosite(pourcentage);
+    return deposerConsigne(boiteLuminositeVoyant, &valeur);
+}
+
+bool reglerLuminositeExterne(uint8_t pourcentage)
+{
+    bool okAfficheur = reglerLuminositeAfficheur(pourcentage);
+    bool okVoyant = reglerLuminositeVoyant(pourcentage);
+    return okAfficheur && okVoyant;
 }

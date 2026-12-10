@@ -1,12 +1,13 @@
 /**
  * @file AfficheurConfig.h
- * @brief Paramètres matériels de l'afficheur géant et du voyant « LED_MATRIX ».
- * @details Toutes les valeurs dépendant du câblage sont regroupées ici : en cas de
- *          changement de broche ou de dalle, seul ce fichier doit être modifié.
+ * @brief Paramètres matériels de l'afficheur 8x40 et du voyant 8x8.
+ * @details Toutes les valeurs dépendant du câblage et de la luminosité sont regroupées ici :
+ *          en cas de changement de broche, de dalle ou de luminosité par défaut,
+ *          seul ce fichier doit être modifié.
  *
  *          Matériel :
- *            - Afficheur : dalle souple WS2812B 8 x 40 LED (320 LED)
- *            - Voyant    : matrice WS2812B 8 x 8 LED (64 LED)
+ *            - Afficheur : dalle souple WS2812B 8 x 40 LED (320 LED) -> chrono, textes
+ *            - Voyant    : matrice WS2812B 8 x 8 LED (64 LED) -> voyant de couleur unie
  *          Chaque matrice possède sa propre ligne de données (DIN) pour pouvoir
  *          être rafraîchie indépendamment.
  */
@@ -15,7 +16,7 @@
 
 /* ----------------------------- Broches ---------------------------------- */
 // Port A (rouge) du M5Stack Core2 : GPIO32 / GPIO33.
-// GPIO25 est évité : il est utilisé par la barre de LED RGB interne (M5GO Bottom2).
+// GPIO25 est évité : utilisé par la barre de LED RGB interne (M5GO Bottom2).
 #define BROCHE_AFFICHEUR 32 ///< Ligne DIN de l'afficheur 8x40
 #define BROCHE_VOYANT 33    ///< Ligne DIN du voyant 8x8
 
@@ -24,28 +25,22 @@
 #define AFFICHEUR_HAUTEUR 8
 #define AFFICHEUR_NB_LED (AFFICHEUR_LARGEUR * AFFICHEUR_HAUTEUR)
 // Câblage typique des dalles souples 8xN : colonnes en zigzag, LED n°0 en haut à gauche.
-// /!\ À vérifier avec la mire de test (bouton C du programme de test).
 #define AFFICHEUR_CABLAGE_PAR_COLONNE true
 #define AFFICHEUR_SERPENTIN true
 #define AFFICHEUR_ORIGINE_DROITE false
 #define AFFICHEUR_ORIGINE_BAS false
 
 /* ---------------------------- Voyant 8 x 8 ------------------------------ */
-#define VOYANT_LARGEUR 8
-#define VOYANT_HAUTEUR 8
-#define VOYANT_NB_LED (VOYANT_LARGEUR * VOYANT_HAUTEUR)
-#define VOYANT_CABLAGE_PAR_COLONNE false
-#define VOYANT_SERPENTIN true
-#define VOYANT_ORIGINE_DROITE false
-#define VOYANT_ORIGINE_BAS false
+// Le voyant est toujours allumé d'une couleur unie : aucun mapping (x, y) nécessaire.
+#define VOYANT_NB_LED 64
 
 /* ------------------------ Luminosité / énergie -------------------------- */
-// 384 LED à pleine puissance consomment jusqu'à ~23 A : la luminosité et la puissance
-// sont limitées pour rester compatibles avec l'alimentation utilisée.
-#define LUMINOSITE_PAR_DEFAUT 40     ///< 0..255
-#define TENSION_ALIMENTATION_V 5
-#define COURANT_MAX_AFFICHEUR_MA 2000 ///< Budget de courant de l'afficheur
-#define COURANT_MAX_VOYANT_MA 500     ///< Budget de courant du voyant
+// Pour régler la luminosité au démarrage, modifier simplement la valeur ci-dessous (0..100 %).
+// En cours d'exécution, utiliser reglerLuminositeExterne() / Afficheur / Voyant.
+#define LUMINOSITE_PAR_DEFAUT_PCT 20  ///< Luminosité initiale (0..100 %)
+#define TENSION_ALIMENTATION_V 5      ///< Tension d'alimentation des matrices (V)
+#define COURANT_MAX_AFFICHEUR_MA 2000 ///< Limite de courant afficheur en mA (0 = illimité)
+#define COURANT_MAX_VOYANT_MA 500     ///< Limite de courant voyant en mA (0 = illimité)
 
 /* ----------------------------- Tâche RTOS ------------------------------- */
 #define TACHE_AFFICHEUR_NOM "AfficheurExt"
@@ -55,6 +50,5 @@
 
 /* ------------------------------ Rendu ----------------------------------- */
 #define PERIODE_RAFRAICHISSEMENT_MIN_MS 20 ///< 50 Hz max (trame de 320 LED ~ 10 ms)
-#define PERIODE_DEFILEMENT_MS 60           ///< Durée d'un pas de défilement du texte
+#define PERIODE_DEFILEMENT_MS 60           ///< Durée d'un pas de défilement d'un texte long
 #define TEXTE_LIGNE_HAUT 0                 ///< Ligne du haut du texte (police 7 px sur 8)
-#define PERIODE_MIRE_MS 30                 ///< Durée d'allumage de chaque LED en mode mire

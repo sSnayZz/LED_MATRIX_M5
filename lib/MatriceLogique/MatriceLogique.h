@@ -7,7 +7,7 @@
  *            - la conversion coordonnées (x, y) -> index de LED (câblage serpentin ou non),
  *            - une police bitmap 5x7 et le dessin de texte,
  *            - le formatage des temps au 1/100e de seconde,
- *            - les calculs de clignotement et de défilement.
+ *            - les calculs de clignotement, de défilement et de luminosité.
  *
  *          Repère utilisé : x = 0 colonne de gauche, y = 0 ligne du haut
  *          (vu de face, côté LED).
@@ -100,15 +100,6 @@ typedef struct
  * @return true si l'image est valide
  */
 bool imageValide(const ImageMatrice_t *image);
-
-/**
- * @brief Remplit toute l'image avec une couleur.
- *
- * @param image : Image cible
- * @param couleur : Couleur de remplissage
- * @return true si succès, false si image invalide
- */
-bool remplirImage(ImageMatrice_t *image, Couleur_t couleur);
 
 /**
  * @brief Éteint tous les pixels de l'image.
@@ -223,3 +214,19 @@ bool formaterTemps(uint32_t centiemes, char *tampon, size_t taille);
  * @return true pendant la première demi-période (ou toujours si periodeMs == 0)
  */
 bool calculerPhaseClignotement(uint32_t tempsMs, uint32_t periodeMs);
+
+/* ------------------------------------------------------------------------- */
+/*  Luminosité                                                               */
+/* ------------------------------------------------------------------------- */
+
+#define LUMINOSITE_POURCENT_MAX 100U ///< Pourcentage maximal de luminosité
+#define LUMINOSITE_VALEUR_MAX 255U   ///< Valeur PWM maximale (FastLED)
+
+/**
+ * @brief Convertit une luminosité exprimée en pourcentage (0..100) en valeur 0..255.
+ * @details Toute valeur supérieure à 100 est saturée à 100 %.
+ *
+ * @param pourcentage : Luminosité demandée en % (0..100)
+ * @return uint8_t : Luminosité correspondante dans [0..255]
+ */
+uint8_t convertirPourcentageLuminosite(uint8_t pourcentage);

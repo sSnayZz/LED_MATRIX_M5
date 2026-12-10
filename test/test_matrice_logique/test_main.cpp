@@ -115,15 +115,16 @@ void test_image_invalide(void)
     mauvaise.pixels = pixels;
     mauvaise.nbPixels = 100; // tampon trop petit
     TEST_ASSERT_FALSE(imageValide(&mauvaise));
-    TEST_ASSERT_FALSE(remplirImage(&mauvaise, COULEUR_ROUGE));
+    TEST_ASSERT_FALSE(effacerImage(&mauvaise));
     TEST_ASSERT_FALSE(allumerPixel(&mauvaise, 0, 0, COULEUR_ROUGE));
     TEST_ASSERT_FALSE(dessinerTexte(&mauvaise, "A", 0, 0, COULEUR_ROUGE));
 }
 
-void test_remplir_et_effacer(void)
+void test_effacer_image(void)
 {
-    TEST_ASSERT_TRUE(remplirImage(&image, COULEUR_VERT));
-    TEST_ASSERT_EQUAL_UINT16(320, compterPixelsAllumes());
+    TEST_ASSERT_TRUE(allumerPixel(&image, 0, 0, COULEUR_VERT));
+    TEST_ASSERT_TRUE(allumerPixel(&image, 39, 7, COULEUR_BLEU));
+    TEST_ASSERT_EQUAL_UINT16(2, compterPixelsAllumes());
     TEST_ASSERT_TRUE(effacerImage(&image));
     TEST_ASSERT_EQUAL_UINT16(0, compterPixelsAllumes());
 }
@@ -231,6 +232,18 @@ void test_phase_clignotement(void)
     TEST_ASSERT_TRUE(calculerPhaseClignotement(400, 400));
 }
 
+/* ---------------------------- Luminosité -------------------------------- */
+
+void test_convertir_pourcentage_luminosite(void)
+{
+    TEST_ASSERT_EQUAL_UINT8(0, convertirPourcentageLuminosite(0));
+    TEST_ASSERT_EQUAL_UINT8(51, convertirPourcentageLuminosite(20));
+    TEST_ASSERT_EQUAL_UINT8(128, convertirPourcentageLuminosite(50));
+    TEST_ASSERT_EQUAL_UINT8(255, convertirPourcentageLuminosite(100));
+    TEST_ASSERT_EQUAL_UINT8(255, convertirPourcentageLuminosite(150)); // saturation
+    TEST_ASSERT_EQUAL_UINT8(255, convertirPourcentageLuminosite(255));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -241,7 +254,7 @@ int main(void)
     RUN_TEST(test_index_bijectif);
     RUN_TEST(test_index_hors_matrice_et_null);
     RUN_TEST(test_image_invalide);
-    RUN_TEST(test_remplir_et_effacer);
+    RUN_TEST(test_effacer_image);
     RUN_TEST(test_allumer_pixel);
     RUN_TEST(test_glyphes);
     RUN_TEST(test_largeur_texte);
@@ -252,5 +265,6 @@ int main(void)
     RUN_TEST(test_formater_temps);
     RUN_TEST(test_formater_temps_saturation_et_erreurs);
     RUN_TEST(test_phase_clignotement);
+    RUN_TEST(test_convertir_pourcentage_luminosite);
     return UNITY_END();
 }

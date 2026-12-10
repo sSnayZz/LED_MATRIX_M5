@@ -123,7 +123,7 @@ bool imageValide(const ImageMatrice_t *image)
     return (nbNecessaire > 0) && (image->nbPixels >= nbNecessaire);
 }
 
-bool remplirImage(ImageMatrice_t *image, Couleur_t couleur)
+bool effacerImage(ImageMatrice_t *image)
 {
     if (!imageValide(image))
     {
@@ -131,14 +131,9 @@ bool remplirImage(ImageMatrice_t *image, Couleur_t couleur)
     }
     for (uint16_t i = 0; i < image->nbPixels; i++)
     {
-        image->pixels[i] = couleur;
+        image->pixels[i] = COULEUR_NOIR;
     }
     return true;
-}
-
-bool effacerImage(ImageMatrice_t *image)
-{
-    return remplirImage(image, COULEUR_NOIR);
 }
 
 bool allumerPixel(ImageMatrice_t *image, int16_t x, int16_t y, Couleur_t couleur)
@@ -299,4 +294,18 @@ bool calculerPhaseClignotement(uint32_t tempsMs, uint32_t periodeMs)
         return true;
     }
     return (tempsMs % periodeMs) < (periodeMs / 2);
+}
+
+/* ------------------------------------------------------------------------- */
+/*  Luminosité                                                               */
+/* ------------------------------------------------------------------------- */
+
+uint8_t convertirPourcentageLuminosite(uint8_t pourcentage)
+{
+    if (pourcentage >= LUMINOSITE_POURCENT_MAX)
+    {
+        return (uint8_t)LUMINOSITE_VALEUR_MAX;
+    }
+    return (uint8_t)(((uint32_t)pourcentage * LUMINOSITE_VALEUR_MAX + (LUMINOSITE_POURCENT_MAX / 2U)) /
+                     LUMINOSITE_POURCENT_MAX);
 }
