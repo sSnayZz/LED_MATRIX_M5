@@ -71,6 +71,13 @@ static const Glyphe_t POLICE[] = {
  * @param a Première couleur. @param b Seconde couleur.
  * @return true si les trois composantes sont identiques.
  */
+/**
+ * @brief Compare deux couleurs RVB composante par composante.
+ *
+ * @param a : Première couleur
+ * @param b : Seconde couleur
+ * @return true si les trois composantes sont identiques
+ */
 bool couleursEgales(Couleur_t a, Couleur_t b)
 {
     return (a.rouge == b.rouge) && (a.vert == b.vert) && (a.bleu == b.bleu);
@@ -83,6 +90,14 @@ bool couleursEgales(Couleur_t a, Couleur_t b)
 /** @brief Convertit une coordonnée logique en index dans la chaîne physique.
  * @param config Configuration du câblage. @param x Colonne depuis la gauche. @param y Ligne depuis le haut.
  * @return Index de LED, ou -1 si la configuration est NULL ou le pixel hors limites.
+ */
+/**
+ * @brief Convertit des coordonnées logiques (x, y) en index linéaire dans la chaîne de LED.
+ *
+ * @param config : Configuration physique de la matrice
+ * @param x : Colonne logique (0 = gauche)
+ * @param y : Ligne logique (0 = haut)
+ * @return int32_t : Index de la LED ou -1 si hors matrice / config NULL
  */
 int32_t calculerIndexLed(const ConfigMatrice_t *config, int16_t x, int16_t y)
 {
@@ -124,6 +139,12 @@ int32_t calculerIndexLed(const ConfigMatrice_t *config, int16_t x, int16_t y)
 /** @brief Vérifie les pointeurs et la taille du tampon de pixels.
  * @param image Image à contrôler. @return true si l’image est exploitable.
  */
+/**
+ * @brief Vérifie la validité d'une structure ImageMatrice_t avant écriture.
+ *
+ * @param image : Image à contrôler
+ * @return true si les pointeurs sont valides et le tampon suffisamment grand
+ */
 bool imageValide(const ImageMatrice_t *image)
 {
     if ((image == NULL) || (image->config == NULL) || (image->pixels == NULL))
@@ -136,6 +157,12 @@ bool imageValide(const ImageMatrice_t *image)
 
 /** @brief Éteint tous les pixels du tampon.
  * @param image Image à effacer. @return true si l’image est valide.
+ */
+/**
+ * @brief Éteint tous les pixels de l'image (met chaque LED à COULEUR_NOIR).
+ *
+ * @param image : Image cible
+ * @return true si succès, false si image invalide
  */
 bool effacerImage(ImageMatrice_t *image)
 {
@@ -153,6 +180,15 @@ bool effacerImage(ImageMatrice_t *image)
 /** @brief Écrit une couleur à une coordonnée logique.
  * @param image Image cible. @param x Colonne. @param y Ligne. @param couleur Couleur à appliquer.
  * @return true si le pixel est écrit, false si l’image ou la coordonnée est invalide.
+ */
+/**
+ * @brief Écrit la couleur d'un pixel aux coordonnées logiques (x, y).
+ *
+ * @param image : Image cible
+ * @param x : Colonne logique
+ * @param y : Ligne logique
+ * @param couleur : Couleur à appliquer
+ * @return true si le pixel est dans la matrice, false s'il est découpé ou invalide
  */
 bool allumerPixel(ImageMatrice_t *image, int16_t x, int16_t y, Couleur_t couleur)
 {
@@ -191,6 +227,12 @@ static char convertirEnMajuscule(char caractere)
 /** @brief Recherche le glyphe d’un caractère dans la police bitmap.
  * @param caractere Caractère à rechercher. @return Glyphe trouvé ou glyphe '?' par défaut.
  */
+/**
+ * @brief Recherche le glyphe correspondant à un caractère ASCII dans la table POLICE.
+ *
+ * @param caractere : Caractère recherché
+ * @return const Glyphe_t* : Pointeur vers le glyphe (ou '?' si non supporté)
+ */
 const Glyphe_t *obtenirGlyphe(char caractere)
 {
     const Glyphe_t *glypheInconnu = NULL;
@@ -212,6 +254,12 @@ const Glyphe_t *obtenirGlyphe(char caractere)
 
 /** @brief Calcule la largeur du texte, espacements inter-caractères compris.
  * @param texte Chaîne terminée par '\0'. @return Largeur en colonnes, ou 0 si NULL/vide.
+ */
+/**
+ * @brief Calcule la largeur totale d'une chaîne en pixels (espacements inclus).
+ *
+ * @param texte : Chaîne terminée par '\0'
+ * @return uint16_t : Largeur en colonnes
  */
 uint16_t calculerLargeurTexte(const char *texte)
 {
@@ -247,6 +295,7 @@ static void dessinerGlyphe(ImageMatrice_t *image, const Glyphe_t *glyphe, int16_
         uint8_t motif = glyphe->colonnes[colonne];
         for (uint8_t ligne = 0; ligne < POLICE_HAUTEUR; ligne++)
         {
+            // Bit 0 = ligne du haut, bit 6 = ligne du bas
             if (motif & (1U << ligne))
             {
                 allumerPixel(image, (int16_t)(x + colonne), (int16_t)(y + ligne), couleur);
@@ -258,6 +307,16 @@ static void dessinerGlyphe(ImageMatrice_t *image, const Glyphe_t *glyphe, int16_
 /** @brief Dessine les glyphes successifs dans le tampon de pixels.
  * @param image Image cible. @param texte Texte à dessiner. @param x Abscisse initiale. @param y Ordonnée initiale. @param couleur Couleur du texte.
  * @return true si les paramètres sont valides, false sinon.
+ */
+/**
+ * @brief Dessine un texte complet dans l'image à partir de la position (x, y).
+ *
+ * @param image : Image cible
+ * @param texte : Chaîne terminée par '\0'
+ * @param x : Colonne de départ (peut être négative lors d'un défilement)
+ * @param y : Ligne de départ
+ * @param couleur : Couleur du texte
+ * @return true si succès, false si paramètres invalides
  */
 bool dessinerTexte(ImageMatrice_t *image, const char *texte, int16_t x, int16_t y, Couleur_t couleur)
 {
@@ -284,6 +343,13 @@ bool dessinerTexte(ImageMatrice_t *image, const char *texte, int16_t x, int16_t 
  * @param largeurTexte Largeur du texte. @param largeurMatrice Largeur disponible.
  * @return Position initiale, éventuellement négative si le texte dépasse.
  */
+/**
+ * @brief Calcule l'abscisse permettant de centrer horizontalement un texte.
+ *
+ * @param largeurTexte : Largeur du texte en colonnes
+ * @param largeurMatrice : Largeur de la matrice en colonnes
+ * @return int16_t : Abscisse de départ
+ */
 int16_t calculerPositionCentree(uint16_t largeurTexte, uint16_t largeurMatrice)
 {
     return (int16_t)(((int32_t)largeurMatrice - (int32_t)largeurTexte) / 2);
@@ -292,6 +358,14 @@ int16_t calculerPositionCentree(uint16_t largeurTexte, uint16_t largeurMatrice)
 /** @brief Calcule la position d’un texte pendant son défilement cyclique vers la gauche.
  * @param largeurTexte Largeur du texte. @param largeurMatrice Largeur disponible. @param pas Nombre de pas écoulés.
  * @return Abscisse de départ du texte.
+ */
+/**
+ * @brief Calcule l'abscisse courante d'un texte défilant de droite à gauche.
+ *
+ * @param largeurTexte : Largeur du texte en colonnes
+ * @param largeurMatrice : Largeur de la matrice en colonnes
+ * @param pas : Index du pas de défilement
+ * @return int16_t : Abscisse de départ
  */
 int16_t calculerPositionDefilement(uint16_t largeurTexte, uint16_t largeurMatrice, uint32_t pas)
 {
@@ -310,6 +384,14 @@ int16_t calculerPositionDefilement(uint16_t largeurTexte, uint16_t largeurMatric
 /** @brief Formate un temps en centièmes au format secondes.centèmes.
  * @param centiemes Temps mesuré. @param tampon Zone de sortie. @param taille Capacité du tampon.
  * @return true si le formatage réussit, false si le tampon est absent ou trop petit.
+ */
+/**
+ * @brief Formate un temps en centièmes de seconde au format « S.CC » (ex. 7.34).
+ *
+ * @param centiemes : Temps en centièmes de seconde
+ * @param tampon : Tampon de sortie
+ * @param taille : Taille du tampon
+ * @return true si le formatage a réussi
  */
 bool formaterTemps(uint32_t centiemes, char *tampon, size_t taille)
 {
@@ -331,6 +413,13 @@ bool formaterTemps(uint32_t centiemes, char *tampon, size_t taille)
  * @param tempsMs Temps écoulé. @param periodeMs Durée du cycle (0 = fixe).
  * @return true pendant la première moitié du cycle, ou toujours si période nulle.
  */
+/**
+ * @brief Détermine si un élément clignotant est allumé (rapport cyclique 50 %).
+ *
+ * @param tempsMs : Temps écoulé depuis le début du clignotement (ms)
+ * @param periodeMs : Période complète (ms), 0 = fixe
+ * @return true si allumé, false si éteint
+ */
 bool calculerPhaseClignotement(uint32_t tempsMs, uint32_t periodeMs)
 {
     if (periodeMs == 0)
@@ -346,6 +435,12 @@ bool calculerPhaseClignotement(uint32_t tempsMs, uint32_t periodeMs)
 
 /** @brief Convertit un pourcentage en valeur de luminosité FastLED (0..255).
  * @param pourcentage Luminosité demandée. @return Valeur saturée dans l’intervalle 0..255.
+ */
+/**
+ * @brief Convertit un pourcentage de luminosité (0..100 %) en valeur 0..255.
+ *
+ * @param pourcentage : Luminosité demandée (%)
+ * @return uint8_t : Valeur équivalente dans [0..255]
  */
 uint8_t convertirPourcentageLuminosite(uint8_t pourcentage)
 {

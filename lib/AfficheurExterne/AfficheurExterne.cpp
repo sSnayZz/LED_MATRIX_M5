@@ -84,8 +84,10 @@ static bool deposerConsigne(QueueHandle_t boite, const void *consigne)
         return false;
     }
     // La file de longueur 1 conserve uniquement la consigne la plus récente.
+    // xQueueOverwrite remplace toujours la consigne précédente sans jamais bloquer l'appelant
     xQueueOverwrite(boite, consigne);
     // Réveille immédiatement la tâche d’affichage, sans attendre sa temporisation.
+    // Réveille immédiatement la tâche d'affichage si elle était en attente
     xTaskNotifyGive(handleTacheAfficheur);
     return true;
 }
@@ -126,10 +128,12 @@ static int16_t calculerPositionTexte(const char *texte, uint32_t ecouleMs)
     uint16_t largeurTexte = calculerLargeurTexte(texte);
     if (largeurTexte <= AFFICHEUR_LARGEUR)
     {
-        return calculerPositionCentree(largeurTexte, AFFICHEUR_LARGEUR);
+        // Applique le décalage horizontal (3 colonnes vers la gauche) pour éviter la coupure à droite
+        return (int16_t)(calculerPositionCentree(largeurTexte, AFFICHEUR_LARGEUR) + AFFICHEUR_DECALAGE_X);
     }
-    return calculerPositionDefilement(largeurTexte, AFFICHEUR_LARGEUR,
-                                      ecouleMs / PERIODE_DEFILEMENT_MS);
+    return (int16_t)(calculerPositionDefilement(largeurTexte, AFFICHEUR_LARGEUR,
+                                                ecouleMs / PERIODE_DEFILEMENT_MS) +
+                     AFFICHEUR_DECALAGE_X);
 }
 
 /**
@@ -174,6 +178,7 @@ static void envoyerTrameLed(CLEDController *controleur, CRGB *leds, uint16_t nbL
         luminositeAppliquee = calculate_max_brightness_for_power_mW(
             leds, nbLed, luminosite, (uint32_t)TENSION_ALIMENTATION_V * courantMaxMa);
     }
+    // Envoie la trame uniquement sur ce contrôleur (sans affecter l'autre matrice ni GPIO25)
     controleur->showLeds(luminositeAppliquee);
 }
 
@@ -190,15 +195,15 @@ static void lireConsignes(EtatAffichage_t *etat, uint32_t maintenantMs,
 {
     uint8_t luminosite;
 
-    // Lecture non bloquante : chaque boîte aux lettres est consultée à chaque réveil.
+    // Lecture non bloquante de chaque boîte aux lettres (timeout = 0)
     if (xQueueReceive(boiteAfficheur, &etat->contenu, 0) == pdTRUE)
     {
-        etat->debutContenuMs = maintenantMs;
+        etat->debutContenuMs = maintenantMs; // Mémorise l'instant de départ pour le défilement
         *afficheurModifie = true;
     }
     if (xQueueReceive(boiteVoyant, &etat->voyant, 0) == pdTRUE)
     {
-        etat->debutVoyantMs = maintenantMs;
+        etat->debutVoyantMs = maintenantMs; // Mémorise l'instant de départ pour le clignotement
         *voyantModifie = true;
     }
     if (xQueueReceive(boiteLuminositeAfficheur, &luminosite, 0) == pdTRUE)
@@ -214,45 +219,46 @@ static void lireConsignes(EtatAffichage_t *etat, uint32_t maintenantMs,
 }
 
 /**
- * @brief Met à jour la matrice d'affichage 8x40 (texte ou temps).
+ * @brief Prépare la tranche LED de la matrice d'affichage 8x40 (index 64..383).
  *
  * @param image : Image logique de l'afficheur
- * @param leds : Tampon FastLED de l'afficheur
- * @param controleur : Contrôleur FastLED de l'afficheur
+ * @param ledsTranche : Pointeur vers le début de la tranche 8x40 dans le tampon global
  * @param contenu : Consigne courante
  * @param texte : Chaîne préparée
  * @param positionTexte : Abscisse du texte
- * @param luminosite : Luminosité (0..255)
+ * @param luminosite : Luminosité propre à l'afficheur (0..255)
  */
-static void rafraichirAfficheur(ImageMatrice_t *image, CRGB *leds, CLEDController *controleur,
-                                const ContenuAfficheur_t *contenu, const char *texte,
-                                int16_t positionTexte, uint8_t luminosite)
+static void preparerTrancheAfficheur(ImageMatrice_t *image, CRGB *ledsTranche,
+                                     const ContenuAfficheur_t *contenu, const char *texte,
+                                     int16_t positionTexte, uint8_t luminosite)
 {
+    // Efface le tampon logique puis dessine le texte/chrono si l'afficheur n'est pas éteint
     effacerImage(image);
     if (contenu->mode != AFFICHEUR_ETEINT)
     {
         dessinerTexte(image, texte, positionTexte, TEXTE_LIGNE_HAUT, contenu->couleur);
     }
+    // Copie les pixels logiques dans la tranche 8x40 et applique sa luminosité dédiée
     for (uint16_t i = 0; i < AFFICHEUR_NB_LED; i++)
     {
-        leds[i] = CRGB(image->pixels[i].rouge, image->pixels[i].vert, image->pixels[i].bleu);
+        ledsTranche[i] = CRGB(image->pixels[i].rouge, image->pixels[i].vert, image->pixels[i].bleu);
+        ledsTranche[i].nscale8_video(luminosite);
     }
-    envoyerTrameLed(controleur, leds, AFFICHEUR_NB_LED, luminosite, COURANT_MAX_AFFICHEUR_MA);
 }
 
 /**
- * @brief Met à jour le voyant 8x8 avec une couleur unie (ou éteint).
+ * @brief Prépare la tranche LED du voyant 8x8 (index 0..63) avec une couleur unie (ou éteint).
  *
- * @param leds : Tampon FastLED du voyant
- * @param controleur : Contrôleur FastLED du voyant
+ * @param ledsTranche : Pointeur vers le début de la tranche 8x8 dans le tampon global
  * @param couleur : Couleur à appliquer
- * @param luminosite : Luminosité (0..255)
+ * @param luminosite : Luminosité propre au voyant (0..255)
  */
-static void rafraichirVoyant(CRGB *leds, CLEDController *controleur,
-                             Couleur_t couleur, uint8_t luminosite)
+static void preparerTrancheVoyant(CRGB *ledsTranche, Couleur_t couleur, uint8_t luminosite)
 {
-    fill_solid(leds, VOYANT_NB_LED, CRGB(couleur.rouge, couleur.vert, couleur.bleu));
-    envoyerTrameLed(controleur, leds, VOYANT_NB_LED, luminosite, COURANT_MAX_VOYANT_MA);
+    // Remplit les 64 LED du voyant 8x8 d'une couleur unie puis applique sa luminosité dédiée
+    CRGB couleurScalee(couleur.rouge, couleur.vert, couleur.bleu);
+    couleurScalee.nscale8_video(luminosite);
+    fill_solid(ledsTranche, VOYANT_NB_LED, couleurScalee);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -272,17 +278,16 @@ static void tacheAfficheurExterne(void *pvParameters)
         AFFICHEUR_LARGEUR, AFFICHEUR_HAUTEUR, AFFICHEUR_CABLAGE_PAR_COLONNE,
         AFFICHEUR_SERPENTIN, AFFICHEUR_ORIGINE_DROITE, AFFICHEUR_ORIGINE_BAS};
     static Couleur_t pixelsAfficheur[AFFICHEUR_NB_LED];
-    static CRGB ledsAfficheur[AFFICHEUR_NB_LED];
-    static CRGB ledsVoyant[VOYANT_NB_LED];
+    // Tampon unique de 384 LED sur GPIO32 : [0..63] = Voyant 8x8, [64..383] = Afficheur 8x40
+    static CRGB leds[TOTAL_NB_LED];
 
     ImageMatrice_t imageAfficheur = {&CONFIG_AFFICHEUR, pixelsAfficheur, AFFICHEUR_NB_LED};
 
-    // Chaque matrice possède son contrôleur FastLED afin d’être rafraîchie indépendamment.
-    CLEDController *controleurAfficheur =
-        &FastLED.addLeds<WS2812B, BROCHE_AFFICHEUR, GRB>(ledsAfficheur, AFFICHEUR_NB_LED);
-    CLEDController *controleurVoyant =
-        &FastLED.addLeds<WS2812B, BROCHE_VOYANT, GRB>(ledsVoyant, VOYANT_NB_LED);
+    // Contrôleur FastLED unique sur GPIO32 pilotant la chaîne série 8x8 -> 8x40
+    CLEDController *controleur =
+        &FastLED.addLeds<WS2812B, BROCHE_LED_MATRIX, GRB>(leds, TOTAL_NB_LED);
 
+    // Initialisation de l'état : les deux matrices démarrent éteintes avec la luminosité par défaut
     uint8_t luminositeInitiale = convertirPourcentageLuminosite(LUMINOSITE_PAR_DEFAUT_PCT);
     EtatAffichage_t etat;
     memset(&etat, 0, sizeof(etat));
@@ -298,42 +303,57 @@ static void tacheAfficheurExterne(void *pvParameters)
     for (;;)
     {
         // Attend une nouvelle consigne ou, en présence d’une animation, le prochain cycle.
+        // Dort jusqu'à la prochaine notification (ou reprend immédiatement si animation en cours)
         ulTaskNotifyTake(pdTRUE, attente);
 
         // Une seule référence temporelle est utilisée pour calculer les animations du cycle.
         uint32_t maintenantMs = millis();
         lireConsignes(&etat, maintenantMs, &afficheurModifie, &voyantModifie);
 
-        // --- Matrice 8x40 : affichage (chrono, textes) ---
+        // Indique si au moins une des deux tranches (8x8 ou 8x40) doit être renvoyée sur GPIO32
+        bool trameModifiee = false;
+
+        // --- Matrice 8x40 (tranche 64..383) : affichage (chrono, textes) ---
         char tampon[TAILLE_TEXTE_MAX];
         const char *texte = preparerTexte(&etat.contenu, tampon);
         int16_t positionTexte = (etat.contenu.mode == AFFICHEUR_ETEINT)
                                     ? 0
                                     : calculerPositionTexte(texte, maintenantMs - etat.debutContenuMs);
 
+        // Met à jour la tranche 8x40 uniquement si sa consigne, sa luminosité ou sa position a changé
         if (afficheurModifie || (positionTexte != etat.positionTexteAffichee))
         {
-            rafraichirAfficheur(&imageAfficheur, ledsAfficheur, controleurAfficheur,
-                                &etat.contenu, texte, positionTexte, etat.luminositeAfficheur);
+            preparerTrancheAfficheur(&imageAfficheur, &leds[AFFICHEUR_DEBUT_LED],
+                                     &etat.contenu, texte, positionTexte, etat.luminositeAfficheur);
             etat.positionTexteAffichee = positionTexte;
+            trameModifiee = true;
         }
 
-        // --- Matrice 8x8 : voyant ---
+        // --- Matrice 8x8 (tranche 0..63) : voyant ---
         bool voyantAllume = (etat.voyant.mode == VOYANT_FIXE) ||
                             ((etat.voyant.mode == VOYANT_CLIGNOTANT) &&
                              calculerPhaseClignotement(maintenantMs - etat.debutVoyantMs,
                                                        etat.voyant.periodeClignotementMs));
+        // Met à jour la tranche 8x8 uniquement si sa consigne, sa luminosité ou son état allumé/éteint change
         if (voyantModifie || (voyantAllume != etat.voyantAllume))
         {
-            rafraichirVoyant(ledsVoyant, controleurVoyant,
-                             voyantAllume ? etat.voyant.couleur : COULEUR_NOIR,
-                             etat.luminositeVoyant);
+            preparerTrancheVoyant(&leds[VOYANT_DEBUT_LED],
+                                  voyantAllume ? etat.voyant.couleur : COULEUR_NOIR,
+                                  etat.luminositeVoyant);
             etat.voyantAllume = voyantAllume;
+            trameModifiee = true;
+        }
+
+        // Envoie la trame complète (384 LED) sur GPIO32 si l'une des deux matrices a changé
+        if (trameModifiee)
+        {
+            envoyerTrameLed(controleur, leds, TOTAL_NB_LED, LUMINOSITE_VALEUR_MAX, COURANT_MAX_TOTAL_MA);
         }
 
         afficheurModifie = false;
         voyantModifie = false;
 
+        // Cadence maximale de rafraîchissement (50 Hz) puis mise en sommeil si aucune animation
         vTaskDelay(pdMS_TO_TICKS(PERIODE_RAFRAICHISSEMENT_MIN_MS));
         attente = animationEnCours(&etat) ? 0 : portMAX_DELAY;
     }
@@ -343,6 +363,11 @@ static void tacheAfficheurExterne(void *pvParameters)
 /*  API publique                                                             */
 /* ------------------------------------------------------------------------- */
 
+/**
+ * @brief Crée les boîtes aux lettres FreeRTOS et lance la tâche d'affichage externe.
+ *
+ * @return true si démarrée avec succès, false en cas d'échec d'allocation
+ */
 bool demarrerAfficheurExterne(void)
 {
     if (handleTacheAfficheur != NULL)
@@ -351,6 +376,7 @@ bool demarrerAfficheurExterne(void)
     }
 
     // Files de longueur 1 : une nouvelle consigne remplace l’ancienne si elle n’a pas encore été traitée.
+    // Files de taille 1 utilisées comme boîtes aux lettres (écrites via xQueueOverwrite)
     boiteAfficheur = xQueueCreate(1, sizeof(ContenuAfficheur_t));
     boiteVoyant = xQueueCreate(1, sizeof(EtatVoyant_t));
     boiteLuminositeAfficheur = xQueueCreate(1, sizeof(uint8_t));
@@ -382,6 +408,13 @@ bool demarrerAfficheurExterne(void)
     return true;
 }
 
+/**
+ * @brief Envoie un temps (en centièmes de seconde) à afficher sur la matrice 8x40.
+ *
+ * @param centiemes : Temps en centièmes de seconde
+ * @param couleur : Couleur d'affichage
+ * @return true si la consigne a été déposée
+ */
 bool afficherTempsExterne(uint32_t centiemes, Couleur_t couleur)
 {
     ContenuAfficheur_t contenu = {};
@@ -391,6 +424,13 @@ bool afficherTempsExterne(uint32_t centiemes, Couleur_t couleur)
     return deposerConsigne(boiteAfficheur, &contenu);
 }
 
+/**
+ * @brief Envoie un texte à afficher sur la matrice 8x40 (centré ou défilant).
+ *
+ * @param texte : Chaîne terminée par '\0'
+ * @param couleur : Couleur du texte
+ * @return true si la consigne a été déposée
+ */
 bool afficherTexteExterne(const char *texte, Couleur_t couleur)
 {
     if (texte == NULL)
@@ -405,6 +445,11 @@ bool afficherTexteExterne(const char *texte, Couleur_t couleur)
     return deposerConsigne(boiteAfficheur, &contenu);
 }
 
+/**
+ * @brief Éteint la matrice 8x40 sans modifier le voyant 8x8.
+ *
+ * @return true si la consigne a été déposée
+ */
 bool eteindreAfficheurExterne(void)
 {
     ContenuAfficheur_t contenu = {};
@@ -412,36 +457,72 @@ bool eteindreAfficheurExterne(void)
     return deposerConsigne(boiteAfficheur, &contenu);
 }
 
+/**
+ * @brief Allume le voyant 8x8 en continu avec la couleur demandée.
+ *
+ * @param couleur : Couleur unie du voyant
+ * @return true si la consigne a été déposée
+ */
 bool allumerVoyantExterne(Couleur_t couleur)
 {
     EtatVoyant_t etat = {VOYANT_FIXE, couleur, 0};
     return deposerConsigne(boiteVoyant, &etat);
 }
 
+/**
+ * @brief Fait clignoter le voyant 8x8 à la période demandée.
+ *
+ * @param couleur : Couleur du clignotement
+ * @param periodeMs : Période complète en ms (0 = fixe)
+ * @return true si la consigne a été déposée
+ */
 bool faireClignoterVoyantExterne(Couleur_t couleur, uint16_t periodeMs)
 {
     EtatVoyant_t etat = {VOYANT_CLIGNOTANT, couleur, periodeMs};
     return deposerConsigne(boiteVoyant, &etat);
 }
 
+/**
+ * @brief Éteint le voyant 8x8 sans modifier l'afficheur 8x40.
+ *
+ * @return true si la consigne a été déposée
+ */
 bool eteindreVoyantExterne(void)
 {
     EtatVoyant_t etat = {VOYANT_ETEINT, COULEUR_NOIR, 0};
     return deposerConsigne(boiteVoyant, &etat);
 }
 
+/**
+ * @brief Règle uniquement la luminosité de la matrice 8x40.
+ *
+ * @param pourcentage : Luminosité (0..100 %)
+ * @return true si la consigne a été déposée
+ */
 bool reglerLuminositeAfficheur(uint8_t pourcentage)
 {
     uint8_t valeur = convertirPourcentageLuminosite(pourcentage);
     return deposerConsigne(boiteLuminositeAfficheur, &valeur);
 }
 
+/**
+ * @brief Règle uniquement la luminosité du voyant 8x8.
+ *
+ * @param pourcentage : Luminosité (0..100 %)
+ * @return true si la consigne a été déposée
+ */
 bool reglerLuminositeVoyant(uint8_t pourcentage)
 {
     uint8_t valeur = convertirPourcentageLuminosite(pourcentage);
     return deposerConsigne(boiteLuminositeVoyant, &valeur);
 }
 
+/**
+ * @brief Règle simultanément la luminosité de l'afficheur 8x40 et du voyant 8x8.
+ *
+ * @param pourcentage : Luminosité (0..100 %)
+ * @return true si les deux consignes ont été déposées
+ */
 bool reglerLuminositeExterne(uint8_t pourcentage)
 {
     bool okAfficheur = reglerLuminositeAfficheur(pourcentage);

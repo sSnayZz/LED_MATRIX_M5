@@ -111,31 +111,38 @@ static void appliquerEtape(EtapeTest_t etape, uint32_t tempsCourse)
     switch (etape)
     {
     case ETAPE_ATTENTE_ABSENT:
+        // Attente grimpeur absent : chrono "0.00" bleu sur 8x40, voyant 8x8 rouge fixe
         afficherTempsExterne(0, COULEUR_BLEU);
         allumerVoyantExterne(COULEUR_ROUGE);
         break;
     case ETAPE_ATTENTE_PRESENT:
+        // Attente / prêt grimpeur présent : chrono "0.00" bleu sur 8x40, voyant 8x8 orange fixe
         afficherTempsExterne(0, COULEUR_BLEU);
         allumerVoyantExterne(COULEUR_ORANGE);
         break;
     case ETAPE_READY:
+        // Compte à rebours : "READY" vert sur 8x40, voyant 8x8 vert clignotant
         afficherTexteExterne("READY", COULEUR_VERT);
         faireClignoterVoyantExterne(COULEUR_VERT, PERIODE_CLIGNOTEMENT_READY_MS);
         break;
     case ETAPE_COURSE:
+        // Course en cours : chrono défilant en bleu sur 8x40, voyant 8x8 éteint
         afficherTempsExterne(0, COULEUR_BLEU);
         eteindreVoyantExterne();
         break;
     case ETAPE_ARRIVEE_PREMIER:
+        // Arrivée 1er : temps figé vert sur 8x40, voyant 8x8 vert fixe
         afficherTempsExterne(tempsCourse, COULEUR_VERT);
         allumerVoyantExterne(COULEUR_VERT);
         break;
     case ETAPE_ARRIVEE_SECOND:
+        // Arrivée 2nd : temps figé rouge sur 8x40, voyant 8x8 rouge fixe
         afficherTempsExterne(tempsCourse + TEMPS_EXEMPLE_SECOND_CENTIEMES, COULEUR_ROUGE);
         allumerVoyantExterne(COULEUR_ROUGE);
         break;
     case ETAPE_FAUX_DEPART:
     default:
+        // Faux départ (fautif) : "FAUX DEPART" rouge défilant sur 8x40, voyant 8x8 rouge clignotant
         afficherTexteExterne("FAUX DEPART", COULEUR_ROUGE);
         faireClignoterVoyantExterne(COULEUR_ROUGE, PERIODE_CLIGNOTEMENT_FAUX_DEPART_MS);
         break;
@@ -156,27 +163,33 @@ static void tacheTestAfficheur(void *pvParameters)
     uint32_t debutCourseMs = 0;
     uint32_t tempsCourse = 0;
 
+    // Applique l'étape initiale avant d'entrer dans la boucle de test
     appliquerEtape(etape, tempsCourse);
     afficherEcranTest(etape, luminositePct);
 
     for (;;)
     {
         // Met à jour l’état des boutons tactiles avant de tester les événements.
+        // Met à jour l'état des boutons tactiles A, B et C du M5Stack Core2
         M5.update();
 
+        // Bouton A : passe à l'étape suivante du scénario de course
         if (M5.BtnA.wasPressed())
         {
             // Parcourt les états de démonstration puis revient au premier état.
             etape = (EtapeTest_t)((etape + 1) % NB_ETAPES);
-            if (etape == ETAPE_COURSE)
+            // Pendant la course, met à jour le chronomètre au 1/100e de seconde
+        if (etape == ETAPE_COURSE)
             {
-                debutCourseMs = millis();
+                debutCourseMs = millis(); // Mémorise le top départ pour le chrono
                 tempsCourse = 0;
             }
-            appliquerEtape(etape, tempsCourse);
+            // Applique l'étape initiale avant d'entrer dans la boucle de test
+    appliquerEtape(etape, tempsCourse);
             afficherEcranTest(etape, luminositePct);
         }
 
+        // Bouton B : diminue la luminosité des deux matrices par pas de 10 % (plancher à 0 %)
         if (M5.BtnB.wasPressed())
         {
             luminositePct = (luminositePct > PAS_LUMINOSITE_PCT) ? (luminositePct - PAS_LUMINOSITE_PCT) : 0;
@@ -184,6 +197,7 @@ static void tacheTestAfficheur(void *pvParameters)
             afficherEcranTest(etape, luminositePct);
         }
 
+        // Bouton C : augmente la luminosité des deux matrices par pas de 10 % (plafond à 100 %)
         if (M5.BtnC.wasPressed())
         {
             luminositePct = (luminositePct + PAS_LUMINOSITE_PCT <= LUMINOSITE_POURCENT_MAX)
@@ -193,6 +207,7 @@ static void tacheTestAfficheur(void *pvParameters)
             afficherEcranTest(etape, luminositePct);
         }
 
+        // Pendant la course, met à jour le chronomètre au 1/100e de seconde
         if (etape == ETAPE_COURSE)
         {
             // millis() fournit des millisecondes ; division par 10 pour obtenir des centièmes.
@@ -211,12 +226,16 @@ static void tacheTestAfficheur(void *pvParameters)
 /** @brief Initialise le M5Stack, le port série et le module d’affichage externe.
  * @details Lance ensuite la tâche FreeRTOS qui simule les étapes de course.
  */
+/**
+ * @brief Point d'entrée Arduino : initialise le M5Stack, le module d'affichage et la tâche de test.
+ */
 void setup()
 {
     M5.begin(); // Initialise les périphériques du M5Stack, dont l’écran et les boutons.
     Serial.begin(VITESSE_SERIE); // Active les messages de diagnostic sur le port série.
 
     // Le module externe démarre sa propre tâche ; il doit être initialisé avant le scénario de test.
+    // Démarre la tâche FreeRTOS dédiée aux matrices 8x40 et 8x8
     if (!demarrerAfficheurExterne())
     {
         M5.Display.setTextColor(TFT_RED);
@@ -226,6 +245,7 @@ void setup()
     }
 
     // Isole le scénario de test dans une tâche FreeRTOS dédiée.
+    // Crée la tâche de test autonome sur le cœur applicatif (cœur 1)
     if (xTaskCreatePinnedToCore(tacheTestAfficheur, "TestAfficheur", TACHE_TEST_PILE,
                                 NULL, TACHE_TEST_PRIORITE, NULL, COEUR_APPLICATION) != pdPASS)
     {
@@ -235,7 +255,11 @@ void setup()
 
 /** @brief Supprime la tâche Arduino loop : le programme fonctionne avec les tâches FreeRTOS.
  */
+/**
+ * @brief Boucle Arduino inutilisée : tout le traitement est assuré par les tâches FreeRTOS.
+ */
 void loop()
 {
+    // Supprime la tâche loopTask pour libérer ses ressources
     vTaskDelete(NULL);
 }

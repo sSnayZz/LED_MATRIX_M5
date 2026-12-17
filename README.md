@@ -43,8 +43,8 @@ flowchart LR
         COM -- Queue --> GC
         GC <--> IHM
     end
-    AFF -- "GPIO32 – DIN (800 kHz)" --> DALLE["Afficheur WS2812B<br/>8 × 40 LED"]
-    AFF -- "GPIO33 – DIN (800 kHz)" --> VOY["Voyant WS2812B<br/>8 × 8 LED"]
+    AFF -- "GPIO32 – DIN (800 kHz)" --> VOY["Voyant WS2812B<br/>8 × 8 LED (0..63)"]
+    VOY -- "DOUT → DIN" --> DALLE["Afficheur WS2812B<br/>8 × 40 LED (64..383)"]
 ```
 
 Chaque M5Stack « VOIES » pilote **son** afficheur 8 × 40 et **son** voyant 8 × 8 (programme identique
@@ -54,8 +54,8 @@ sur les voies A et B).
 
 | Élément | Rôle | Matériel | Nb LED | Broche M5Stack Core2 |
 |---|---|---|---|---|
-| Afficheur | Chronomètre, textes (`READY`, `FAUX DEPART`, ...) | Dalle souple WS2812B 8 × 40 | 320 | **GPIO32** (Port A, fil jaune) |
-| Voyant | Voyant lumineux (couleur unie fixe ou clignotante) | Matrice WS2812B 8 × 8 | 64 | **GPIO33** (Port A, fil blanc) |
+| Voyant | Voyant lumineux (couleur unie fixe ou clignotante) | Matrice WS2812B 8 × 8 (index `0..63`) | 64 | **GPIO32** (Port A, fil jaune) |
+| Afficheur | Chronomètre, textes (`READY`, `FAUX DEPART`, ...) | Dalle souple WS2812B 8 × 40 (index `64..383`) | 320 | Chaîné après le voyant (`DOUT → DIN`) |
 | Alimentation | Alimentation des matrices | 5 V externe (GND commun) | – | GND commun avec le M5Stack |
 
 Toutes les broches, le câblage et la luminosité par défaut sont regroupés dans
@@ -63,8 +63,7 @@ Toutes les broches, le câblage et la luminosité par défaut sont regroupés da
 
 > ⚠️ **Alimentation** : 384 LED WS2812B consomment jusqu'à ~23 A en blanc à pleine puissance.
 > Utiliser une alimentation 5 V externe (GND commun). Le logiciel applique par défaut une limite
-> de courant (`COURANT_MAX_AFFICHEUR_MA = 2000`, `COURANT_MAX_VOYANT_MA = 500`, réglable à `0`
-> pour désactiver).
+> de courant (`COURANT_MAX_TOTAL_MA = 2500`, réglable à `0` pour désactiver).
 
 > ℹ️ GPIO25 n'est pas utilisé : il pilote la barre de LED RGB interne (M5GO Bottom2).
 

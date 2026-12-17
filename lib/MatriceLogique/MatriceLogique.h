@@ -38,7 +38,6 @@ static const Couleur_t COULEUR_ROUGE = {255, 0, 0};
 static const Couleur_t COULEUR_VERT = {0, 255, 0};
 static const Couleur_t COULEUR_BLEU = {0, 0, 255};
 static const Couleur_t COULEUR_ORANGE = {255, 80, 0}; ///< Vert réduit : rendu « orange » réaliste sur WS2812B
-static const Couleur_t COULEUR_BLANC = {255, 255, 255};
 
 /**
  * @brief Compare deux couleurs.
