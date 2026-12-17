@@ -22,7 +22,7 @@
 
 #define VITESSE_SERIE 115200
 #define PERIODE_BOUCLE_TEST_MS 20
-#define MS_PAR_CENTIEME 10
+#define MS_PAR_CENTIEME 10 // Conversion : 1 centième de seconde = 10 ms
 #define PAS_LUMINOSITE_PCT 10
 #define PERIODE_CLIGNOTEMENT_READY_MS 1000
 #define PERIODE_CLIGNOTEMENT_FAUX_DEPART_MS 400
@@ -161,10 +161,12 @@ static void tacheTestAfficheur(void *pvParameters)
 
     for (;;)
     {
+        // Met à jour l’état des boutons tactiles avant de tester les événements.
         M5.update();
 
         if (M5.BtnA.wasPressed())
         {
+            // Parcourt les états de démonstration puis revient au premier état.
             etape = (EtapeTest_t)((etape + 1) % NB_ETAPES);
             if (etape == ETAPE_COURSE)
             {
@@ -193,6 +195,7 @@ static void tacheTestAfficheur(void *pvParameters)
 
         if (etape == ETAPE_COURSE)
         {
+            // millis() fournit des millisecondes ; division par 10 pour obtenir des centièmes.
             tempsCourse = (millis() - debutCourseMs) / MS_PAR_CENTIEME;
             afficherTempsExterne(tempsCourse, COULEUR_BLEU);
         }
@@ -205,11 +208,15 @@ static void tacheTestAfficheur(void *pvParameters)
 /*  Arduino                                                                  */
 /* ------------------------------------------------------------------------- */
 
+/** @brief Initialise le M5Stack, le port série et le module d’affichage externe.
+ * @details Lance ensuite la tâche FreeRTOS qui simule les étapes de course.
+ */
 void setup()
 {
-    M5.begin();
-    Serial.begin(VITESSE_SERIE);
+    M5.begin(); // Initialise les périphériques du M5Stack, dont l’écran et les boutons.
+    Serial.begin(VITESSE_SERIE); // Active les messages de diagnostic sur le port série.
 
+    // Le module externe démarre sa propre tâche ; il doit être initialisé avant le scénario de test.
     if (!demarrerAfficheurExterne())
     {
         M5.Display.setTextColor(TFT_RED);
@@ -218,6 +225,7 @@ void setup()
         return;
     }
 
+    // Isole le scénario de test dans une tâche FreeRTOS dédiée.
     if (xTaskCreatePinnedToCore(tacheTestAfficheur, "TestAfficheur", TACHE_TEST_PILE,
                                 NULL, TACHE_TEST_PRIORITE, NULL, COEUR_APPLICATION) != pdPASS)
     {
@@ -225,6 +233,8 @@ void setup()
     }
 }
 
+/** @brief Supprime la tâche Arduino loop : le programme fonctionne avec les tâches FreeRTOS.
+ */
 void loop()
 {
     vTaskDelete(NULL);

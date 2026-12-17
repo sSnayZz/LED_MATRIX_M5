@@ -17,6 +17,7 @@ static const ConfigMatrice_t CONFIG_LIGNES_ZIGZAG = {8, 8, false, true, false, f
 static Couleur_t pixels[40 * 8];
 static ImageMatrice_t image = {&CONFIG_AFFICHEUR, pixels, 40 * 8};
 
+/** @brief Réinitialise le tampon partagé avant chaque test unitaire. */
 void setUp(void)
 {
     image.config = &CONFIG_AFFICHEUR;
@@ -25,6 +26,7 @@ void setUp(void)
     effacerImage(&image);
 }
 
+/** @brief Aucun nettoyage supplémentaire n’est nécessaire après les tests. */
 void tearDown(void) {}
 
 /** @brief Compte les pixels allumés de l'image de test. */
@@ -43,6 +45,7 @@ static uint16_t compterPixelsAllumes(void)
 
 /* ----------------------------- Couleurs --------------------------------- */
 
+/** @brief Compare deux couleurs RVB. */
 void test_couleurs_egales(void)
 {
     TEST_ASSERT_TRUE(couleursEgales(COULEUR_ROUGE, COULEUR_ROUGE));
@@ -51,6 +54,7 @@ void test_couleurs_egales(void)
 
 /* ----------------------------- Mapping ---------------------------------- */
 
+/** @brief Vérifie le mapping d’une matrice câblée par colonnes en zigzag. */
 void test_index_colonnes_zigzag(void)
 {
     TEST_ASSERT_EQUAL_INT32(0, calculerIndexLed(&CONFIG_AFFICHEUR, 0, 0));
@@ -62,6 +66,7 @@ void test_index_colonnes_zigzag(void)
     TEST_ASSERT_EQUAL_INT32(319, calculerIndexLed(&CONFIG_AFFICHEUR, 39, 0));
 }
 
+/** @brief Vérifie le mapping par lignes, avec et sans serpentin. */
 void test_index_lignes(void)
 {
     TEST_ASSERT_EQUAL_INT32(0, calculerIndexLed(&CONFIG_LIGNES, 0, 0));
@@ -70,6 +75,7 @@ void test_index_lignes(void)
     TEST_ASSERT_EQUAL_INT32(63, calculerIndexLed(&CONFIG_LIGNES, 7, 7));
 }
 
+/** @brief Vérifie les origines physiques droite et bas. */
 void test_index_origines_inversees(void)
 {
     ConfigMatrice_t config = CONFIG_AFFICHEUR;
@@ -79,6 +85,7 @@ void test_index_origines_inversees(void)
     TEST_ASSERT_EQUAL_INT32(319, calculerIndexLed(&config, 0, 7));
 }
 
+/** @brief Vérifie que chaque pixel logique correspond à un index physique unique. */
 void test_index_bijectif(void)
 {
     // Chaque LED doit correspondre à exactement un pixel
@@ -96,6 +103,7 @@ void test_index_bijectif(void)
     }
 }
 
+/** @brief Vérifie le rejet des coordonnées hors limites et d’une configuration NULL. */
 void test_index_hors_matrice_et_null(void)
 {
     TEST_ASSERT_EQUAL_INT32(-1, calculerIndexLed(&CONFIG_AFFICHEUR, -1, 0));
@@ -107,6 +115,7 @@ void test_index_hors_matrice_et_null(void)
 
 /* ------------------------------ Image ----------------------------------- */
 
+/** @brief Vérifie le comportement des fonctions avec un tampon invalide. */
 void test_image_invalide(void)
 {
     ImageMatrice_t mauvaise = {&CONFIG_AFFICHEUR, NULL, 320};
@@ -120,6 +129,7 @@ void test_image_invalide(void)
     TEST_ASSERT_FALSE(dessinerTexte(&mauvaise, "A", 0, 0, COULEUR_ROUGE));
 }
 
+/** @brief Vérifie l’allumage de pixels puis l’effacement complet. */
 void test_effacer_image(void)
 {
     TEST_ASSERT_TRUE(allumerPixel(&image, 0, 0, COULEUR_VERT));
@@ -129,6 +139,7 @@ void test_effacer_image(void)
     TEST_ASSERT_EQUAL_UINT16(0, compterPixelsAllumes());
 }
 
+/** @brief Vérifie l’écriture à la bonne position et le rejet hors matrice. */
 void test_allumer_pixel(void)
 {
     TEST_ASSERT_TRUE(allumerPixel(&image, 1, 0, COULEUR_BLEU));
@@ -139,6 +150,7 @@ void test_allumer_pixel(void)
 
 /* ------------------------------ Police ---------------------------------- */
 
+/** @brief Vérifie la recherche des glyphes et la gestion des caractères non supportés. */
 void test_glyphes(void)
 {
     TEST_ASSERT_EQUAL_CHAR('A', obtenirGlyphe('A')->caractere);
@@ -149,6 +161,7 @@ void test_glyphes(void)
     TEST_ASSERT_EQUAL_UINT8(2, obtenirGlyphe('.')->largeur);
 }
 
+/** @brief Vérifie le calcul de la largeur de différents textes. */
 void test_largeur_texte(void)
 {
     TEST_ASSERT_EQUAL_UINT16(0, calculerLargeurTexte(NULL));
@@ -160,6 +173,7 @@ void test_largeur_texte(void)
     TEST_ASSERT_TRUE(calculerLargeurTexte("FAUX DEPART") > 40);  // doit défiler
 }
 
+/** @brief Vérifie le rendu bitmap d’un caractère. */
 void test_dessiner_texte(void)
 {
     TEST_ASSERT_FALSE(dessinerTexte(&image, NULL, 0, 0, COULEUR_ROUGE));
@@ -169,6 +183,7 @@ void test_dessiner_texte(void)
     TEST_ASSERT_TRUE(couleursEgales(COULEUR_ROUGE, pixels[calculerIndexLed(&CONFIG_AFFICHEUR, 1, 3)]));
 }
 
+/** @brief Vérifie le dessin partiel sans débordement mémoire. */
 void test_dessiner_texte_decoupe(void)
 {
     // Texte partiellement hors matrice : pas de débordement mémoire, seuls les pixels visibles
@@ -179,6 +194,7 @@ void test_dessiner_texte_decoupe(void)
     TEST_ASSERT_TRUE(compterPixelsAllumes() > 0);
 }
 
+/** @brief Vérifie le calcul du centrage horizontal. */
 void test_position_centree(void)
 {
     TEST_ASSERT_EQUAL_INT16(10, calculerPositionCentree(20, 40));
@@ -186,6 +202,7 @@ void test_position_centree(void)
     TEST_ASSERT_EQUAL_INT16(-5, calculerPositionCentree(50, 40));
 }
 
+/** @brief Vérifie les positions du texte défilant et le retour cyclique. */
 void test_position_defilement(void)
 {
     TEST_ASSERT_EQUAL_INT16(40, calculerPositionDefilement(60, 40, 0));   // entre par la droite
@@ -197,6 +214,7 @@ void test_position_defilement(void)
 
 /* ------------------------------ Temps ----------------------------------- */
 
+/** @brief Vérifie le formatage secondes/centièmes. */
 void test_formater_temps(void)
 {
     char tampon[TAILLE_TEXTE_TEMPS];
@@ -212,6 +230,7 @@ void test_formater_temps(void)
     TEST_ASSERT_EQUAL_STRING("999.99", tampon);
 }
 
+/** @brief Vérifie la saturation et le rejet des tampons invalides. */
 void test_formater_temps_saturation_et_erreurs(void)
 {
     char tampon[TAILLE_TEXTE_TEMPS];
@@ -222,6 +241,7 @@ void test_formater_temps_saturation_et_erreurs(void)
     TEST_ASSERT_FALSE(formaterTemps(0, petit, sizeof(petit)));
 }
 
+/** @brief Vérifie les phases allumée et éteinte du clignotement. */
 void test_phase_clignotement(void)
 {
     TEST_ASSERT_TRUE(calculerPhaseClignotement(123, 0)); // pas de clignotement
@@ -234,6 +254,7 @@ void test_phase_clignotement(void)
 
 /* ---------------------------- Luminosité -------------------------------- */
 
+/** @brief Vérifie la conversion de luminosité vers l’échelle FastLED. */
 void test_convertir_pourcentage_luminosite(void)
 {
     TEST_ASSERT_EQUAL_UINT8(0, convertirPourcentageLuminosite(0));
@@ -244,6 +265,7 @@ void test_convertir_pourcentage_luminosite(void)
     TEST_ASSERT_EQUAL_UINT8(255, convertirPourcentageLuminosite(255));
 }
 
+/** @brief Enregistre puis exécute les tests unitaires avec Unity. */
 int main(void)
 {
     UNITY_BEGIN();

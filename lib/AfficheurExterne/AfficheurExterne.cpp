@@ -83,7 +83,9 @@ static bool deposerConsigne(QueueHandle_t boite, const void *consigne)
     {
         return false;
     }
+    // La file de longueur 1 conserve uniquement la consigne la plus récente.
     xQueueOverwrite(boite, consigne);
+    // Réveille immédiatement la tâche d’affichage, sans attendre sa temporisation.
     xTaskNotifyGive(handleTacheAfficheur);
     return true;
 }
@@ -168,6 +170,7 @@ static void envoyerTrameLed(CLEDController *controleur, CRGB *leds, uint16_t nbL
     uint8_t luminositeAppliquee = luminosite;
     if (courantMaxMa > 0)
     {
+        // Réduit si nécessaire la luminosité pour respecter la limite de courant configurée.
         luminositeAppliquee = calculate_max_brightness_for_power_mW(
             leds, nbLed, luminosite, (uint32_t)TENSION_ALIMENTATION_V * courantMaxMa);
     }
@@ -187,6 +190,7 @@ static void lireConsignes(EtatAffichage_t *etat, uint32_t maintenantMs,
 {
     uint8_t luminosite;
 
+    // Lecture non bloquante : chaque boîte aux lettres est consultée à chaque réveil.
     if (xQueueReceive(boiteAfficheur, &etat->contenu, 0) == pdTRUE)
     {
         etat->debutContenuMs = maintenantMs;
@@ -273,6 +277,7 @@ static void tacheAfficheurExterne(void *pvParameters)
 
     ImageMatrice_t imageAfficheur = {&CONFIG_AFFICHEUR, pixelsAfficheur, AFFICHEUR_NB_LED};
 
+    // Chaque matrice possède son contrôleur FastLED afin d’être rafraîchie indépendamment.
     CLEDController *controleurAfficheur =
         &FastLED.addLeds<WS2812B, BROCHE_AFFICHEUR, GRB>(ledsAfficheur, AFFICHEUR_NB_LED);
     CLEDController *controleurVoyant =
@@ -292,8 +297,10 @@ static void tacheAfficheurExterne(void *pvParameters)
 
     for (;;)
     {
+        // Attend une nouvelle consigne ou, en présence d’une animation, le prochain cycle.
         ulTaskNotifyTake(pdTRUE, attente);
 
+        // Une seule référence temporelle est utilisée pour calculer les animations du cycle.
         uint32_t maintenantMs = millis();
         lireConsignes(&etat, maintenantMs, &afficheurModifie, &voyantModifie);
 
@@ -343,6 +350,7 @@ bool demarrerAfficheurExterne(void)
         return true;
     }
 
+    // Files de longueur 1 : une nouvelle consigne remplace l’ancienne si elle n’a pas encore été traitée.
     boiteAfficheur = xQueueCreate(1, sizeof(ContenuAfficheur_t));
     boiteVoyant = xQueueCreate(1, sizeof(EtatVoyant_t));
     boiteLuminositeAfficheur = xQueueCreate(1, sizeof(uint8_t));
@@ -357,6 +365,7 @@ bool demarrerAfficheurExterne(void)
                                            TACHE_AFFICHEUR_COEUR);
     }
 
+    // En cas d’échec partiel, libère toutes les ressources déjà créées.
     if (resultat != pdPASS)
     {
         if (boiteAfficheur != NULL) vQueueDelete(boiteAfficheur);

@@ -12,16 +12,21 @@
 
 ## Sommaire
 
-1. [Synoptique](#1-synoptique)
-2. [Matériel et câblage](#2-matériel-et-câblage)
-3. [Analyse fonctionnelle](#3-analyse-fonctionnelle)
-4. [Architecture logicielle](#4-architecture-logicielle)
-5. [Protocole de communication entre tâches](#5-protocole-de-communication-entre-tâches)
-6. [Intégration avec les autres binômes](#6-intégration-avec-les-autres-binômes)
-7. [Réglage de la luminosité](#7-réglage-de-la-luminosité)
-8. [Compilation, téléversement et tests](#8-compilation-téléversement-et-tests)
-9. [Relevés oscilloscope](#9-relevés-oscilloscope)
-10. [Branches Git](#10-branches-git)
+- [Chronométrage escalade de vitesse – Afficheur \& voyant « LED\_MATRIX »](#chronométrage-escalade-de-vitesse--afficheur--voyant--led_matrix-)
+  - [Sommaire](#sommaire)
+  - [1. Synoptique](#1-synoptique)
+  - [2. Matériel et câblage](#2-matériel-et-câblage)
+  - [3. Analyse fonctionnelle](#3-analyse-fonctionnelle)
+    - [Rendu sur l'afficheur 8 × 40](#rendu-sur-lafficheur-8--40)
+  - [4. Architecture logicielle](#4-architecture-logicielle)
+    - [API publique (`AfficheurExterne.h`)](#api-publique-afficheurexterneh)
+    - [Tâche `AfficheurExt`](#tâche-afficheurext)
+  - [5. Protocole de communication entre tâches](#5-protocole-de-communication-entre-tâches)
+  - [6. Réglage de la luminosité](#6-réglage-de-la-luminosité)
+  - [7. Compilation, téléversement et tests](#7-compilation-téléversement-et-tests)
+    - [Programme de test autonome (`src/main.cpp`)](#programme-de-test-autonome-srcmaincpp)
+    - [Tests unitaires (`pio test -e native`) – 19 tests](#tests-unitaires-pio-test--e-native--19-tests)
+  - [8. Branches Git](#8-branches-git)
 
 ---
 
@@ -145,41 +150,7 @@ la tâche par notification directe (`xTaskNotifyGive`).
 | `boiteLuminositeVoyant` | Queue (boîte aux lettres) | 1 × `uint8_t` | luminosité 8 × 8 (0..255) |
 | `handleTacheAfficheur` | Notification directe | – | réveil sur nouvelle consigne |
 
-## 6. Intégration avec les autres binômes
-
-1. Copier les deux dossiers `lib/MatriceLogique/` et `lib/AfficheurExterne/` dans le dossier `lib/`
-   du projet commun.
-2. Ajouter `fastled/FastLED@^3.10.3` dans `lib_deps` du `platformio.ini` commun.
-3. Appeler `demarrerAfficheurExterne()` dans `setup()`, puis utiliser les fonctions de
-   `AfficheurExterne.h` depuis n'importe quelle tâche (hors ISR) :
-
-```cpp
-#include "AfficheurExterne.h"
-
-void setup() {
-    ...
-    demarrerAfficheurExterne();
-    reglerLuminositeExterne(30); // optionnel : 0 à 100 %
-}
-
-// Exemples d'appels depuis la tâche « Gestion course » :
-afficherTempsExterne(0, COULEUR_BLEU);
-allumerVoyantExterne(grimpeurPresent ? COULEUR_ORANGE : COULEUR_ROUGE);
-
-afficherTexteExterne("READY", COULEUR_VERT);
-afficherTempsExterne(tempsCentiemes, COULEUR_BLEU);
-afficherTempsExterne(tempsFinal, premier ? COULEUR_VERT : COULEUR_ROUGE);
-allumerVoyantExterne(premier ? COULEUR_VERT : COULEUR_ROUGE);
-
-afficherTexteExterne("FAUX DEPART", fautif ? COULEUR_ROUGE : COULEUR_VERT);
-faireClignoterVoyantExterne(fautif ? COULEUR_ROUGE : COULEUR_VERT, 400);
-```
-
-* Le module ne dépend **pas** de `M5Unified` (aucun conflit si une autre bibliothèque M5 est utilisée).
-* Le rafraîchissement utilise `controleur->showLeds()` et non `FastLED.show()`, afin de ne pas
-  perturber la barre de LED interne (GPIO25) si un autre module utilise aussi FastLED.
-
-## 7. Réglage de la luminosité
+## 6. Réglage de la luminosité
 
 * **Par défaut (compilation)** : modifier `LUMINOSITE_PAR_DEFAUT_PCT` (`0` à `100` %) dans
   [`AfficheurConfig.h`](lib/AfficheurExterne/AfficheurConfig.h).
@@ -188,7 +159,7 @@ faireClignoterVoyantExterne(fautif ? COULEUR_ROUGE : COULEUR_VERT, 400);
   * `reglerLuminositeAfficheur(pourcentage)` : règle uniquement l'afficheur 8 × 40.
   * `reglerLuminositeVoyant(pourcentage)` : règle uniquement le voyant 8 × 8.
 
-## 8. Compilation, téléversement et tests
+## 7. Compilation, téléversement et tests
 
 | Action | Commande |
 |---|---|
@@ -211,19 +182,7 @@ Couvre `MatriceLogique` : mapping 8 × 40 (zigzag, origines, hors matrice, bijec
 effacement d'image, police 5 × 7, découpage, centrage, défilement, formatage temps `S.CC`,
 clignotement et conversion luminosité `% → 0..255`.
 
-## 9. Relevés oscilloscope
-
-À réaliser sur GPIO32 (DIN afficheur) :
-
-| Mesure | Valeur théorique WS2812B | Valeur mesurée |
-|---|---|---|
-| Période d'un bit | 1,25 µs (800 kHz) | _à compléter_ |
-| T0H (bit 0, niveau haut) | 0,40 µs ± 150 ns | _à compléter_ |
-| T1H (bit 1, niveau haut) | 0,80 µs ± 150 ns | _à compléter_ |
-| Durée d'une trame (320 LED × 24 bits) | 9,6 ms | _à compléter_ |
-| Reset (niveau bas entre trames) | > 50 µs | _à compléter_ |
-
-## 10. Branches Git
+## 8. Branches Git
 
 | Branche | Contenu |
 |---|---|

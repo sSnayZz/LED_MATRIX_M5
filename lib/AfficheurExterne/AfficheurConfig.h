@@ -21,18 +21,18 @@
 #define BROCHE_VOYANT 33    ///< Ligne DIN du voyant 8x8
 
 /* -------------------------- Afficheur 8 x 40 ---------------------------- */
-#define AFFICHEUR_LARGEUR 40
-#define AFFICHEUR_HAUTEUR 8
-#define AFFICHEUR_NB_LED (AFFICHEUR_LARGEUR * AFFICHEUR_HAUTEUR)
+#define AFFICHEUR_LARGEUR 40 ///< Nombre de colonnes de la matrice chronomètre
+#define AFFICHEUR_HAUTEUR 8 ///< Nombre de lignes de la matrice chronomètre
+#define AFFICHEUR_NB_LED (AFFICHEUR_LARGEUR * AFFICHEUR_HAUTEUR) ///< Total : 320 LED
 // Câblage typique des dalles souples 8xN : colonnes en zigzag, LED n°0 en haut à gauche.
-#define AFFICHEUR_CABLAGE_PAR_COLONNE true
-#define AFFICHEUR_SERPENTIN true
-#define AFFICHEUR_ORIGINE_DROITE false
-#define AFFICHEUR_ORIGINE_BAS false
+#define AFFICHEUR_CABLAGE_PAR_COLONNE true ///< Adressage colonne par colonne
+#define AFFICHEUR_SERPENTIN true ///< Une colonne sur deux est parcourue en sens inverse
+#define AFFICHEUR_ORIGINE_DROITE false ///< Première LED située à gauche
+#define AFFICHEUR_ORIGINE_BAS false ///< Première LED située en haut
 
 /* ---------------------------- Voyant 8 x 8 ------------------------------ */
 // Le voyant est toujours allumé d'une couleur unie : aucun mapping (x, y) nécessaire.
-#define VOYANT_NB_LED 64
+#define VOYANT_NB_LED 64 ///< Total : 64 LED
 
 /* ------------------------ Luminosité / énergie -------------------------- */
 // Pour régler la luminosité au démarrage, modifier simplement la valeur ci-dessous (0..100 %).
